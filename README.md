@@ -83,3 +83,9 @@ flutter run
 ## 📄 License
 
 This project was built as part of an internship at **TOPS Technology**. All rights reserved.
+## License
+
+MIT License — see LICENSE file.
+
+> If you'd like to use it, adapt it, or collaborate, feel free to reach out:
+> **aayushr7777@gmail.com**
