@@ -7,6 +7,7 @@
  */
 
 import 'package:flutter/material.dart';
+import 'api_service.dart';
 import 'models.dart';
 import 'theme.dart';
 import 'notices_tab.dart';
@@ -30,6 +31,7 @@ class _MemberHomeState extends State<MemberHome> {
   final _complaintsKey = GlobalKey<ComplaintsTabState>();
 
   void _logout() {
+    ApiService.logout();
     Navigator.of(context).pushAndRemoveUntil(
       PageRouteBuilder(
         pageBuilder: (_, __, ___) => const LoginPage(),

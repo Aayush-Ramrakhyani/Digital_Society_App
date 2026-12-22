@@ -43,14 +43,13 @@ class _ProfileTabState extends State<ProfileTab> {
     setState(() => _loading = true);
     try {
       final results = await Future.wait([
-        ApiService.getAllDetails(),
+        ApiService.getMemberDetails(widget.member.houseno),
         ApiService.getMemberMaintenance(widget.member.houseno),
       ]);
-      final all = results[0] as List<MemberWithFamily>;
-      final mine = all.where((m) => m.houseno == widget.member.houseno).toList();
+      final details = results[0] as MemberWithFamily;
       if (mounted) {
         setState(() {
-          _family = mine.isNotEmpty ? mine.first.family : [];
+          _family = details.family;
           _maintenance = results[1] as List<Maintenance>;
           _loading = false;
         });

@@ -3,31 +3,31 @@
  *
  * All data model classes (plain Dart objects) used across the app.
  * Every class has a fromJson factory for deserialising REST API responses.
- * Models: MemberCredential, FamilyMember, MemberWithFamily,
- *         Notice, Complaint, Maintenance, DashboardStats.
+ * Passwords are never stored or transmitted on MemberCredential after
+ * server-side JWT authentication.
  */
 
 class MemberCredential {
   final String houseno;
   final String familyname;
-  final String password;
   final String role;
+  final bool mustChangePassword;
 
   const MemberCredential({
     required this.houseno,
     required this.familyname,
-    required this.password,
     required this.role,
+    this.mustChangePassword = false,
   });
 
-  factory MemberCredential.fromJson(Map<String, dynamic> j) => MemberCredential( // role defaults to 'member' if absent
+  factory MemberCredential.fromJson(Map<String, dynamic> j) => MemberCredential(
         houseno: j['houseno'] ?? '',
         familyname: j['familyname'] ?? '',
-        password: j['password'] ?? '',
         role: j['role'] ?? 'member',
+        mustChangePassword: j['must_change_password'] == true ||
+            j['must_change_password'] == 1,
       );
 
-  // Only these three roles have elevated access; all others are treated as regular members
   bool get isCommittee =>
       role == 'chairman' || role == 'secretary' || role == 'treasurer';
 }
@@ -103,7 +103,6 @@ class Complaint {
   final String title;
   final String description;
   final String date;
-  // Mutable so the committee update sheet can patch these in-place without a full reload
   String status;
   String? finishDate;
   String? action;
@@ -162,7 +161,7 @@ class Maintenance {
         houseno: j['houseno'] ?? '',
         month: j['month'] ?? '',
         year: j['year'] ?? '',
-        amount: (j['amount'] ?? 0).toDouble(), // backend may return int or double; cast handles both
+        amount: (j['amount'] ?? 0).toDouble(),
         status: j['status'] ?? 'Pending',
         paidDate: j['paid_date'] as String?,
         transactionId: j['transaction_id'] as String?,

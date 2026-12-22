@@ -2,9 +2,8 @@
  * api_service.dart
  *
  * Centralised HTTP client for the FastAPI backend.
- * All network calls go through the private _get / _post / _put / _delete
- * helpers so error handling is consistent across the app.
- * Change baseUrl to switch between emulator, device, and production.
+ * Authenticates via POST /login, caches the Bearer JWT in memory, and
+ * attaches Authorization headers across all subsequent requests.
  */
 
 import 'dart:convert';
@@ -16,39 +15,100 @@ class ApiService {
   // Flutter Web / physical device : http://localhost:8000  (or your PC's local IP)
   static const String baseUrl = 'http://localhost:8000';
 
+  static String? _authToken;
+  static String? get authToken => _authToken;
+
+  static Map<String, String> _headers({bool jsonBody = false}) => {
+        if (jsonBody) 'Content-Type': 'application/json',
+        if (_authToken != null) 'Authorization': 'Bearer $_authToken',
+      };
+
+  static String _extractError(http.Response res, String fallback) {
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map<String, dynamic> && decoded['detail'] != null) {
+        return decoded['detail'].toString();
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
   static Future<T> _get<T>(String path, T Function(dynamic) parser) async {
-    final res = await http.get(Uri.parse('$baseUrl$path'));
+    final res = await http.get(
+      Uri.parse('$baseUrl$path'),
+      headers: _headers(),
+    );
     if (res.statusCode == 200) return parser(jsonDecode(res.body));
-    throw Exception('GET $path failed (${res.statusCode})');
+    throw Exception(_extractError(res, 'GET $path failed (${res.statusCode})'));
   }
 
   static Future<Map<String, dynamic>> _post(
-      String path, Map<String, dynamic> body) async {
+    String path,
+    Map<String, dynamic> body,
+  ) async {
     final res = await http.post(
       Uri.parse('$baseUrl$path'),
-      headers: {'Content-Type': 'application/json'},
+      headers: _headers(jsonBody: true),
       body: jsonEncode(body),
     );
-    if (res.statusCode == 200) return jsonDecode(res.body) as Map<String, dynamic>;
-    final err = jsonDecode(res.body);
-    throw Exception(err['detail'] ?? 'POST $path failed');
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body) as Map<String, dynamic>;
+    }
+    throw Exception(_extractError(res, 'POST $path failed (${res.statusCode})'));
   }
 
   static Future<Map<String, dynamic>> _put(
-      String path, Map<String, dynamic> body) async {
+    String path,
+    Map<String, dynamic> body,
+  ) async {
     final res = await http.put(
       Uri.parse('$baseUrl$path'),
-      headers: {'Content-Type': 'application/json'},
+      headers: _headers(jsonBody: true),
       body: jsonEncode(body),
     );
-    if (res.statusCode == 200) return jsonDecode(res.body) as Map<String, dynamic>;
-    throw Exception('PUT $path failed (${res.statusCode})');
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body) as Map<String, dynamic>;
+    }
+    throw Exception(_extractError(res, 'PUT $path failed (${res.statusCode})'));
   }
 
-  // Fire-and-forget: backend returns 204 No Content, nothing to parse
   static Future<void> _delete(String path) async {
-    await http.delete(Uri.parse('$baseUrl$path'));
+    final res = await http.delete(
+      Uri.parse('$baseUrl$path'),
+      headers: _headers(),
+    );
+    if (res.statusCode >= 200 && res.statusCode < 300) return;
+    throw Exception(
+      _extractError(res, 'DELETE $path failed (${res.statusCode})'),
+    );
   }
+
+  // ── Authentication ─────────────────────────────────────────────────────────
+
+  static Future<MemberCredential> login(
+    String houseno,
+    String password,
+  ) async {
+    final data = await _post('/login', {
+      'houseno': houseno.trim().toUpperCase(),
+      'password': password.trim(),
+    });
+    _authToken = data['access_token'] as String?;
+    return MemberCredential.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  static void logout() {
+    _authToken = null;
+  }
+
+  static Future<void> changePassword(
+    String currentPassword,
+    String newPassword,
+  ) =>
+      _put('/auth/password', {
+        'current_password': currentPassword,
+        'new_password': newPassword,
+      });
 
   // ── Members ────────────────────────────────────────────────────────────────
 
@@ -60,6 +120,11 @@ class ApiService {
   static Future<List<MemberWithFamily>> getAllDetails() => _get(
         '/all_details',
         (d) => (d as List).map((e) => MemberWithFamily.fromJson(e)).toList(),
+      );
+
+  static Future<MemberWithFamily> getMemberDetails(String houseno) => _get(
+        '/members/$houseno/details',
+        (d) => MemberWithFamily.fromJson(d as Map<String, dynamic>),
       );
 
   static Future<void> addMember(Map<String, dynamic> data) =>

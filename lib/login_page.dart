@@ -31,7 +31,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   bool _obscure = true;
   bool _showHelpBack = false;
   String? _error;
-  List<MemberCredential> _members = [];
 
   Offset _parallax = Offset.zero;
   late final AnimationController _anim;
@@ -65,7 +64,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     ).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic));
 
     _anim.forward();
-    _fetchMembers();
   }
 
   @override
@@ -76,18 +74,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     _housenoCtrl.dispose();
     _passwordCtrl.dispose();
     super.dispose();
-  }
-
-  Future<void> _fetchMembers() async {
-    try {
-      _members = await ApiService.getMembers();
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => _error = 'Cannot reach server. Is the Python backend running?',
-        );
-      }
-    }
   }
 
   void _triggerErrorWobble(String message) {
@@ -107,38 +93,31 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       _loading = true;
       _error = null;
     });
-    if (_members.isEmpty) await _fetchMembers();
 
-    if (_members.isEmpty) {
+    try {
+      final MemberCredential member = await ApiService.login(houseno, password);
+      if (!mounted) return;
       setState(() => _loading = false);
-      _shake.forward(from: 0);
-      return;
+      HapticFeedback.mediumImpact();
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder(
+          pageBuilder: (_, __, ___) => member.isCommittee
+              ? CommitteeHome(member: member)
+              : MemberHome(member: member),
+          transitionsBuilder: (_, anim, __, child) =>
+              FadeTransition(opacity: anim, child: child),
+          transitionDuration: const Duration(milliseconds: 420),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      final raw = e.toString().replaceFirst('Exception: ', '');
+      final msg = raw.contains('SocketException') || raw.contains('ClientException')
+          ? 'Cannot reach server. Is the Python backend running?'
+          : raw;
+      _triggerErrorWobble(msg);
     }
-
-    await Future.delayed(const Duration(milliseconds: 280));
-
-    final match = _members
-        .where((m) => m.houseno.toUpperCase() == houseno && m.password == password)
-        .toList();
-
-    setState(() => _loading = false);
-
-    if (match.isEmpty) {
-      _triggerErrorWobble('Invalid house number or password.');
-      return;
-    }
-    final member = match.first;
-    if (!mounted) return;
-    HapticFeedback.mediumImpact();
-    Navigator.of(context).pushReplacement(
-      PageRouteBuilder(
-        pageBuilder: (_, __, ___) =>
-            member.isCommittee ? CommitteeHome(member: member) : MemberHome(member: member),
-        transitionsBuilder: (_, anim, __, child) =>
-            FadeTransition(opacity: anim, child: child),
-        transitionDuration: const Duration(milliseconds: 420),
-      ),
-    );
   }
 
   @override

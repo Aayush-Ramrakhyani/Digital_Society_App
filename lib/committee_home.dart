@@ -7,6 +7,7 @@
  */
 
 import 'package:flutter/material.dart';
+import 'api_service.dart';
 import 'models.dart';
 import 'theme.dart';
 import 'committee_dashboard_tab.dart';
@@ -35,6 +36,7 @@ class _CommitteeHomeState extends State<CommitteeHome> {
   final _noticesKey = GlobalKey<CommitteeNoticesTabState>();
 
   void _logout() {
+    ApiService.logout();
     Navigator.of(context).pushAndRemoveUntil(
       PageRouteBuilder(
         pageBuilder: (_, __, ___) => const LoginPage(),
