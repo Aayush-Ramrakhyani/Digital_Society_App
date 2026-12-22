@@ -130,8 +130,23 @@ class ApiService {
   static Future<void> addMember(Map<String, dynamic> data) =>
       _post('/members', data);
 
+  static Future<void> updateMember(
+    String houseno,
+    Map<String, dynamic> data,
+  ) =>
+      _put('/members/$houseno', data);
+
+  static Future<void> deleteMember(String houseno) =>
+      _delete('/members/$houseno');
+
   static Future<void> addFamilyMember(Map<String, dynamic> data) =>
       _post('/family_members', data);
+
+  static Future<void> updateFamilyMember(int id, Map<String, dynamic> data) =>
+      _put('/family_members/$id', data);
+
+  static Future<void> deleteFamilyMember(int id) =>
+      _delete('/family_members/$id');
 
   // ── Notices ────────────────────────────────────────────────────────────────
 
@@ -142,6 +157,9 @@ class ApiService {
 
   static Future<void> addNotice(Map<String, dynamic> data) =>
       _post('/notices', data);
+
+  static Future<void> updateNotice(int id, Map<String, dynamic> data) =>
+      _put('/notices/$id', data);
 
   static Future<void> deleteNotice(int id) => _delete('/notices/$id');
 
@@ -178,8 +196,16 @@ class ApiService {
   static Future<void> addMaintenance(Map<String, dynamic> data) =>
       _post('/maintenance', data);
 
+  static Future<Map<String, dynamic>> addMaintenanceBulk(
+    Map<String, dynamic> data,
+  ) =>
+      _post('/maintenance/bulk', data);
+
   static Future<void> updateMaintenance(int id, Map<String, dynamic> data) =>
       _put('/maintenance/$id', data);
+
+  static Future<void> deleteMaintenance(int id) =>
+      _delete('/maintenance/$id');
 
   // ── Stats ──────────────────────────────────────────────────────────────────
 

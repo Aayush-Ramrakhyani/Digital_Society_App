@@ -1,9 +1,10 @@
 from contextlib import contextmanager
+from datetime import datetime
 import os
 import sqlite3
-from typing import Optional
+from typing import List, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -17,7 +18,7 @@ from auth import (
     verify_password,
 )
 
-app = FastAPI(title="Digital Society API", version="2.1.0")
+app = FastAPI(title="Digital Society API", version="2.2.0")
 
 # Environment-driven CORS: explicit origins when configured, local dev regex otherwise.
 _raw_cors = os.getenv("GRIHA_CORS_ORIGINS", "").strip()
@@ -46,6 +47,28 @@ else:
 DB_PATH = os.path.join(os.path.dirname(__file__), "society.db")
 _bearer_scheme = HTTPBearer(auto_error=False)
 
+MONTH_NAMES = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+MONTH_MAP = {name.lower(): idx for idx, name in enumerate(MONTH_NAMES, start=1)}
+ALLOWED_COMPLAINT_STATUSES = {"Pending", "In Progress", "Resolved"}
+
+
+def _resolve_month(month: str) -> tuple[str, int]:
+    cleaned = month.strip().lower()
+    if cleaned not in MONTH_MAP:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid month '{month}'. Expected full month name.",
+        )
+    num = MONTH_MAP[cleaned]
+    return MONTH_NAMES[num - 1], num
+
+
+def _today_iso() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
 
 def get_db() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
@@ -62,6 +85,17 @@ def db_session():
         yield conn
     finally:
         conn.close()
+
+
+def _sync_total_members(conn: sqlite3.Connection, houseno: str) -> None:
+    count = conn.execute(
+        "SELECT COUNT(*) FROM family_details WHERE UPPER(houseno) = UPPER(?)",
+        (houseno,),
+    ).fetchone()[0]
+    conn.execute(
+        "UPDATE members SET totalmembers = ? WHERE UPPER(houseno) = UPPER(?)",
+        (count, houseno),
+    )
 
 
 def init_db() -> None:
@@ -111,6 +145,7 @@ def init_db() -> None:
                 id             INTEGER PRIMARY KEY AUTOINCREMENT,
                 houseno        TEXT NOT NULL,
                 month          TEXT NOT NULL,
+                month_num      INTEGER DEFAULT 0,
                 year           TEXT NOT NULL,
                 amount         REAL DEFAULT 0,
                 status         TEXT DEFAULT 'Pending',
@@ -120,26 +155,59 @@ def init_db() -> None:
             );
         """)
 
-        # Schema migration for existing databases
-        cols = {
+        # Schema migrations for existing databases
+        member_cols = {
             r["name"]
             for r in conn.execute("PRAGMA table_info(members)").fetchall()
         }
-        if "must_change_password" not in cols:
+        if "must_change_password" not in member_cols:
             conn.execute(
                 "ALTER TABLE members ADD COLUMN must_change_password INTEGER DEFAULT 0"
             )
 
-        # Transparently upgrade any pre-existing plaintext passwords to bcrypt hashes
-        existing_rows = conn.execute(
-            "SELECT houseno, password FROM members"
-        ).fetchall()
-        for row in existing_rows:
+        maint_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(maintenance)").fetchall()
+        }
+        if "month_num" not in maint_cols:
+            conn.execute(
+                "ALTER TABLE maintenance ADD COLUMN month_num INTEGER DEFAULT 0"
+            )
+
+        # Backfill month_num for chronological sorting
+        for m_row in conn.execute(
+            "SELECT id, month FROM maintenance WHERE month_num IS NULL OR month_num = 0"
+        ).fetchall():
+            num = MONTH_MAP.get((m_row["month"] or "").strip().lower(), 0)
+            if num:
+                conn.execute(
+                    "UPDATE maintenance SET month_num = ? WHERE id = ?",
+                    (num, m_row["id"]),
+                )
+
+        try:
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_maintenance_unique_period
+                ON maintenance(UPPER(houseno), month, year)
+                """
+            )
+        except sqlite3.IntegrityError:
+            pass
+
+        # Upgrade any pre-existing plaintext passwords to bcrypt hashes
+        for row in conn.execute("SELECT houseno, password FROM members").fetchall():
             if not is_bcrypt_hash(row["password"]):
                 conn.execute(
                     "UPDATE members SET password = ? WHERE houseno = ?",
                     (hash_password(row["password"]), row["houseno"]),
                 )
+
+        # Sync totalmembers count across resident households
+        for row in conn.execute(
+            "SELECT houseno FROM members WHERE role = 'member'"
+        ).fetchall():
+            _sync_total_members(conn, row["houseno"])
 
         # Seed default committee accounts (with hashed passwords) if absent
         seeds = [
@@ -258,6 +326,12 @@ class MemberCreate(BaseModel):
     role: str = "member"
 
 
+class MemberUpdate(BaseModel):
+    familyname: Optional[str] = None
+    role: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=4)
+
+
 class FamilyMemberCreate(BaseModel):
     houseno: str
     name: str
@@ -266,11 +340,18 @@ class FamilyMemberCreate(BaseModel):
     gender: str = "Male"
 
 
+class FamilyMemberUpdate(BaseModel):
+    name: Optional[str] = None
+    contactno: Optional[str] = None
+    age: Optional[str] = None
+    gender: Optional[str] = None
+
+
 class ComplaintCreate(BaseModel):
     houseno: str
     title: str
     description: str
-    date: str
+    date: Optional[str] = None
     status: str = "Pending"
 
 
@@ -284,15 +365,27 @@ class ComplaintUpdate(BaseModel):
 class NoticeCreate(BaseModel):
     head: str
     content: str
-    date: str
+    date: Optional[str] = None
     issue_by: str
+
+
+class NoticeUpdate(BaseModel):
+    head: Optional[str] = None
+    content: Optional[str] = None
 
 
 class MaintenanceCreate(BaseModel):
     houseno: str
     month: str
     year: str
-    amount: float
+    amount: float = Field(gt=0)
+
+
+class BulkMaintenanceCreate(BaseModel):
+    month: str
+    year: str
+    amount: float = Field(gt=0)
+    housenos: Optional[List[str]] = None
 
 
 class MaintenanceUpdate(BaseModel):
@@ -306,7 +399,7 @@ class MaintenanceUpdate(BaseModel):
 
 @app.get("/")
 def root():
-    return {"message": "Digital Society API v2.1 is running"}
+    return {"message": "Digital Society API v2.2 is running"}
 
 
 @app.post("/login")
@@ -335,7 +428,6 @@ def login(creds: LoginRequest):
             detail="Invalid house number or password.",
         )
 
-    # Transparently upgrade legacy plaintext password on login if encountered
     if not is_bcrypt_hash(row["password"]):
         with db_session() as conn:
             conn.execute(
@@ -389,19 +481,20 @@ def change_password(
     return {"response": "password updated"}
 
 
-# ── Members ────────────────────────────────────────────────────────────────────
+# ── Members & Family Details ───────────────────────────────────────────────────
 
 
 @app.get("/members")
 def get_members(_: dict = Depends(require_committee)):
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT houseno, familyname, role, must_change_password FROM members"
+            "SELECT houseno, familyname, totalmembers, role, must_change_password FROM members"
         ).fetchall()
     return [
         {
             "houseno": r["houseno"],
             "familyname": r["familyname"],
+            "totalmembers": r["totalmembers"],
             "role": r["role"],
             "must_change_password": bool(r["must_change_password"]),
         }
@@ -431,16 +524,78 @@ def add_member(m: MemberCreate, _: dict = Depends(require_committee)):
             ) from exc
 
 
+@app.put("/members/{houseno}")
+def update_member(
+    houseno: str,
+    u: MemberUpdate,
+    _: dict = Depends(require_committee),
+):
+    updates = []
+    params = []
+    if u.familyname is not None and u.familyname.strip():
+        updates.append("familyname = ?")
+        params.append(u.familyname.strip())
+    if u.role is not None:
+        if u.role not in (COMMITTEE_ROLES | {"member"}):
+            raise HTTPException(status_code=400, detail="Invalid role")
+        updates.append("role = ?")
+        params.append(u.role)
+    if u.password is not None:
+        updates.append("password = ?")
+        params.append(hash_password(u.password))
+        updates.append("must_change_password = 0")
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    params.append(houseno.strip().upper())
+    with db_session() as conn:
+        cur = conn.execute(
+            f"UPDATE members SET {', '.join(updates)} WHERE UPPER(houseno) = ?",
+            params,
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Household not found")
+    return {"response": "updated"}
+
+
+@app.delete("/members/{houseno}")
+def delete_member(
+    houseno: str,
+    user: dict = Depends(require_committee),
+):
+    target = houseno.strip().upper()
+    if target == user["houseno"].upper():
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot delete your own active account.",
+        )
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM members WHERE UPPER(houseno) = ?",
+            (target,),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Household not found")
+    return {"response": "deleted"}
+
+
 @app.get("/all_details")
-def get_all_details(_: dict = Depends(require_committee)):
+def get_all_details(
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _: dict = Depends(require_committee),
+):
     with db_session() as conn:
         rows = conn.execute("""
             SELECT m.houseno, m.familyname,
-                   f.name, f.contactno, f.age, f.gender
+                   f.id AS member_id, f.name, f.contactno, f.age, f.gender
             FROM members m
             LEFT JOIN family_details f ON m.houseno = f.houseno
             WHERE m.role = 'member'
-            ORDER BY m.houseno
+            ORDER BY m.houseno, f.id
         """).fetchall()
 
     result: dict = {}
@@ -451,12 +606,16 @@ def get_all_details(_: dict = Depends(require_committee)):
             result[hn] = {"houseno": hn, "familyname": r["familyname"], "family": []}
         if r["name"]:
             result[hn]["family"].append({
+                "id": r["member_id"],
                 "name": r["name"],
                 "contactno": r["contactno"],
                 "age": r["age"],
                 "gender": r["gender"],
             })
-    return list(result.values())
+    values = list(result.values())
+    if limit is not None:
+        return values[offset : offset + limit]
+    return values[offset:]
 
 
 @app.get("/members/{houseno}/details")
@@ -474,7 +633,7 @@ def get_member_details(
 
         fam_rows = conn.execute(
             """
-            SELECT name, contactno, age, gender
+            SELECT id, name, contactno, age, gender
             FROM family_details
             WHERE UPPER(houseno) = UPPER(?)
             ORDER BY id
@@ -494,6 +653,7 @@ def add_family_member(
     f: FamilyMemberCreate,
     _: dict = Depends(require_committee),
 ):
+    houseno = f.houseno.strip().upper()
     with db_session() as conn:
         try:
             conn.execute(
@@ -501,8 +661,9 @@ def add_family_member(
                 INSERT INTO family_details (houseno, name, contactno, age, gender)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (f.houseno.strip().upper(), f.name.strip(), f.contactno, f.age, f.gender),
+                (houseno, f.name.strip(), f.contactno, f.age, f.gender),
             )
+            _sync_total_members(conn, houseno)
             conn.commit()
             return {"response": "successfully added"}
         except sqlite3.IntegrityError as exc:
@@ -512,27 +673,120 @@ def add_family_member(
             ) from exc
 
 
+@app.put("/family_members/{member_id}")
+def update_family_member(
+    member_id: int,
+    u: FamilyMemberUpdate,
+    _: dict = Depends(require_committee),
+):
+    updates = []
+    params = []
+    for col, val in [
+        ("name", u.name),
+        ("contactno", u.contactno),
+        ("age", u.age),
+        ("gender", u.gender),
+    ]:
+        if val is not None:
+            updates.append(f"{col} = ?")
+            params.append(val.strip() if col == "name" else val)
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    params.append(member_id)
+    with db_session() as conn:
+        cur = conn.execute(
+            f"UPDATE family_details SET {', '.join(updates)} WHERE id = ?",
+            params,
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Family member not found")
+    return {"response": "updated"}
+
+
+@app.delete("/family_members/{member_id}")
+def delete_family_member(
+    member_id: int,
+    _: dict = Depends(require_committee),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT houseno FROM family_details WHERE id = ?",
+            (member_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Family member not found")
+        houseno = row["houseno"]
+        conn.execute("DELETE FROM family_details WHERE id = ?", (member_id,))
+        _sync_total_members(conn, houseno)
+        conn.commit()
+    return {"response": "deleted"}
+
+
 # ── Notices ────────────────────────────────────────────────────────────────────
 
 
 @app.get("/notices")
-def get_notices(_: dict = Depends(get_current_user)):
+def get_notices(
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _: dict = Depends(get_current_user),
+):
     with db_session() as conn:
-        rows = conn.execute(
-            "SELECT * FROM notices ORDER BY date DESC, id DESC"
-        ).fetchall()
+        if limit is not None:
+            rows = conn.execute(
+                "SELECT * FROM notices ORDER BY date DESC, id DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM notices ORDER BY date DESC, id DESC LIMIT -1 OFFSET ?",
+                (offset,),
+            ).fetchall()
     return [dict(r) for r in rows]
 
 
 @app.post("/notices")
 def add_notice(n: NoticeCreate, _: dict = Depends(require_committee)):
+    notice_date = (n.date or "").strip() or _today_iso()
     with db_session() as conn:
         conn.execute(
             "INSERT INTO notices (head, content, date, issue_by) VALUES (?, ?, ?, ?)",
-            (n.head.strip(), n.content.strip(), n.date, n.issue_by.strip()),
+            (n.head.strip(), n.content.strip(), notice_date, n.issue_by.strip()),
         )
         conn.commit()
     return {"response": "successfully added"}
+
+
+@app.put("/notices/{notice_id}")
+def update_notice(
+    notice_id: int,
+    u: NoticeUpdate,
+    _: dict = Depends(require_committee),
+):
+    updates = []
+    params = []
+    if u.head is not None and u.head.strip():
+        updates.append("head = ?")
+        params.append(u.head.strip())
+    if u.content is not None and u.content.strip():
+        updates.append("content = ?")
+        params.append(u.content.strip())
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    params.append(notice_id)
+    with db_session() as conn:
+        cur = conn.execute(
+            f"UPDATE notices SET {', '.join(updates)} WHERE id = ?",
+            params,
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Notice not found")
+    return {"response": "updated"}
 
 
 @app.delete("/notices/{notice_id}")
@@ -549,11 +803,22 @@ def delete_notice(notice_id: int, _: dict = Depends(require_committee)):
 
 
 @app.get("/complaints")
-def get_complaints(_: dict = Depends(require_committee)):
+def get_complaints(
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _: dict = Depends(require_committee),
+):
     with db_session() as conn:
-        rows = conn.execute(
-            "SELECT * FROM complaints ORDER BY date DESC, id DESC"
-        ).fetchall()
+        if limit is not None:
+            rows = conn.execute(
+                "SELECT * FROM complaints ORDER BY date DESC, id DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM complaints ORDER BY date DESC, id DESC LIMIT -1 OFFSET ?",
+                (offset,),
+            ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -586,6 +851,9 @@ def add_complaint(
             detail="Residents can only file complaints for their own house.",
         )
 
+    complaint_date = (c.date or "").strip() or _today_iso()
+    status_val = c.status if c.status in ALLOWED_COMPLAINT_STATUSES else "Pending"
+
     with db_session() as conn:
         try:
             conn.execute(
@@ -593,7 +861,7 @@ def add_complaint(
                 INSERT INTO complaints (houseno, title, description, date, status)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (target_house, c.title.strip(), c.description.strip(), c.date, c.status),
+                (target_house, c.title.strip(), c.description.strip(), complaint_date, status_val),
             )
             conn.commit()
             return {"response": "successfully added"}
@@ -610,17 +878,42 @@ def update_complaint(
     u: ComplaintUpdate,
     _: dict = Depends(require_committee),
 ):
+    fields = u.model_fields_set
+    updates = []
+    params = []
+
+    if "status" in fields and u.status is not None:
+        if u.status not in ALLOWED_COMPLAINT_STATUSES:
+            raise HTTPException(status_code=400, detail="Invalid complaint status")
+        updates.append("status = ?")
+        params.append(u.status)
+
+    if "action" in fields:
+        updates.append("action = ?")
+        params.append(u.action)
+
+    if "feedback" in fields:
+        updates.append("feedback = ?")
+        params.append(u.feedback)
+
+    if "finish_date" in fields:
+        updates.append("finish_date = ?")
+        params.append(u.finish_date)
+    elif u.status == "Resolved":
+        updates.append("finish_date = ?")
+        params.append(_today_iso())
+    elif u.status is not None and u.status != "Resolved":
+        # Clear finish_date cleanly when reopening a resolved complaint
+        updates.append("finish_date = NULL")
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    params.append(complaint_id)
     with db_session() as conn:
         cur = conn.execute(
-            """
-            UPDATE complaints
-            SET status      = COALESCE(?, status),
-                action      = COALESCE(?, action),
-                feedback    = COALESCE(?, feedback),
-                finish_date = COALESCE(?, finish_date)
-            WHERE id = ?
-            """,
-            (u.status, u.action, u.feedback, u.finish_date, complaint_id),
+            f"UPDATE complaints SET {', '.join(updates)} WHERE id = ?",
+            params,
         )
         conn.commit()
         if cur.rowcount == 0:
@@ -632,14 +925,22 @@ def update_complaint(
 
 
 @app.get("/maintenance")
-def get_maintenance(_: dict = Depends(require_committee)):
+def get_maintenance(
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _: dict = Depends(require_committee),
+):
     with db_session() as conn:
-        rows = conn.execute("""
+        sql = """
             SELECT ma.*, m.familyname
             FROM maintenance ma
-            JOIN members m ON ma.houseno = m.houseno
-            ORDER BY ma.year DESC, ma.month DESC
-        """).fetchall()
+            JOIN members m ON UPPER(ma.houseno) = UPPER(m.houseno)
+            ORDER BY CAST(ma.year AS INTEGER) DESC, ma.month_num DESC, ma.id DESC
+        """
+        if limit is not None:
+            rows = conn.execute(f"{sql} LIMIT ? OFFSET ?", (limit, offset)).fetchall()
+        else:
+            rows = conn.execute(f"{sql} LIMIT -1 OFFSET ?", (offset,)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -653,7 +954,7 @@ def get_member_maintenance(
             """
             SELECT * FROM maintenance
             WHERE UPPER(houseno) = UPPER(?)
-            ORDER BY year DESC, month DESC
+            ORDER BY CAST(year AS INTEGER) DESC, month_num DESC, id DESC
             """,
             (houseno,),
         ).fetchall()
@@ -665,19 +966,80 @@ def add_maintenance(
     m: MaintenanceCreate,
     _: dict = Depends(require_committee),
 ):
+    month_name, month_num = _resolve_month(m.month)
+    houseno = m.houseno.strip().upper()
+    year = m.year.strip()
     with db_session() as conn:
         try:
             conn.execute(
-                "INSERT INTO maintenance (houseno, month, year, amount) VALUES (?, ?, ?, ?)",
-                (m.houseno.strip().upper(), m.month, m.year, m.amount),
+                """
+                INSERT INTO maintenance (houseno, month, month_num, year, amount)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (houseno, month_name, month_num, year, m.amount),
             )
             conn.commit()
             return {"response": "successfully added"}
         except sqlite3.IntegrityError as exc:
+            msg = str(exc).lower()
+            if "unique" in msg:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Maintenance already exists for {houseno} ({month_name} {year})",
+                ) from exc
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Referenced house number does not exist",
             ) from exc
+
+
+@app.post("/maintenance/bulk")
+def add_maintenance_bulk(
+    b: BulkMaintenanceCreate,
+    _: dict = Depends(require_committee),
+):
+    month_name, month_num = _resolve_month(b.month)
+    year = b.year.strip()
+
+    with db_session() as conn:
+        if b.housenos:
+            targets = [h.strip().upper() for h in b.housenos if h.strip()]
+        else:
+            targets = [
+                r["houseno"]
+                for r in conn.execute(
+                    "SELECT houseno FROM members WHERE role = 'member' ORDER BY houseno"
+                ).fetchall()
+            ]
+
+        existing = {
+            r["houseno"].upper()
+            for r in conn.execute(
+                "SELECT houseno FROM maintenance WHERE month = ? AND year = ?",
+                (month_name, year),
+            ).fetchall()
+        }
+
+        created = 0
+        skipped = 0
+        for hn in targets:
+            if hn in existing:
+                skipped += 1
+                continue
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO maintenance (houseno, month, month_num, year, amount)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (hn, month_name, month_num, year, b.amount),
+                )
+                created += 1
+            except sqlite3.IntegrityError:
+                skipped += 1
+
+        conn.commit()
+    return {"created": created, "skipped": skipped, "month": month_name, "year": year}
 
 
 @app.put("/maintenance/{maintenance_id}")
@@ -686,15 +1048,32 @@ def update_maintenance(
     u: MaintenanceUpdate,
     _: dict = Depends(require_committee),
 ):
+    paid_date = u.paid_date
+    if u.status == "Paid" and not (paid_date or "").strip():
+        paid_date = _today_iso()
+
     with db_session() as conn:
         cur = conn.execute(
             "UPDATE maintenance SET status=?, paid_date=?, transaction_id=? WHERE id=?",
-            (u.status, u.paid_date, u.transaction_id, maintenance_id),
+            (u.status, paid_date, u.transaction_id, maintenance_id),
         )
         conn.commit()
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Maintenance record not found")
     return {"response": "updated"}
+
+
+@app.delete("/maintenance/{maintenance_id}")
+def delete_maintenance(
+    maintenance_id: int,
+    _: dict = Depends(require_committee),
+):
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM maintenance WHERE id = ?", (maintenance_id,))
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Maintenance record not found")
+    return {"response": "deleted"}
 
 
 # ── Stats (committee dashboard) ────────────────────────────────────────────────

@@ -149,10 +149,45 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
       backgroundColor: Colors.transparent,
       builder: (_) => _AddMaintenanceSheet(
         months: _months,
-        existingRecords: _records,
         onAdded: _load,
       ),
     );
+  }
+
+  Future<void> _deleteRecord(Maintenance m) async {
+    if (m.id == null) return;
+    final g = context.griha;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Delete Maintenance Bill'),
+        content: Text(
+          'Delete ${m.houseno} bill for ${m.month} ${m.year} (₹${m.amount.toStringAsFixed(0)})?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: g.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await ApiService.deleteMaintenance(m.id!);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed: $e'), backgroundColor: g.danger),
+        );
+      }
+    }
   }
 
   @override
@@ -278,6 +313,7 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
                                 child: _CommitteeFeeCard(
                                   m: m,
                                   onMarkPaid: () => _markPaid(m),
+                                  onDelete: () => _deleteRecord(m),
                                 ),
                               );
                             },
@@ -298,8 +334,13 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
 class _CommitteeFeeCard extends StatelessWidget {
   final Maintenance m;
   final VoidCallback onMarkPaid;
+  final VoidCallback onDelete;
 
-  const _CommitteeFeeCard({required this.m, required this.onMarkPaid});
+  const _CommitteeFeeCard({
+    required this.m,
+    required this.onMarkPaid,
+    required this.onDelete,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -350,7 +391,14 @@ class _CommitteeFeeCard extends StatelessWidget {
                 ],
               ),
             ),
-            if (!isPaid)
+            if (!isPaid) ...[
+              IconButton(
+                tooltip: 'Delete bill',
+                icon: Icon(Icons.delete_outline_rounded,
+                    size: 19, color: g.danger),
+                visualDensity: VisualDensity.compact,
+                onPressed: onDelete,
+              ),
               ElevatedButton(
                 onPressed: onMarkPaid,
                 style: ElevatedButton.styleFrom(
@@ -361,8 +409,8 @@ class _CommitteeFeeCard extends StatelessWidget {
                   minimumSize: Size.zero,
                 ),
                 child: const Text('Mark Paid', style: TextStyle(fontSize: 11.5)),
-              )
-            else
+              ),
+            ] else
               GrihaStatusBadge(
                 label: 'PAID',
                 color: g.success,
@@ -474,12 +522,10 @@ class _SummaryPill extends StatelessWidget {
 
 class _AddMaintenanceSheet extends StatefulWidget {
   final List<String> months;
-  final List<Maintenance> existingRecords;
   final VoidCallback onAdded;
 
   const _AddMaintenanceSheet({
     required this.months,
-    required this.existingRecords,
     required this.onAdded,
   });
 
@@ -530,22 +576,13 @@ class _AddMaintenanceSheetState extends State<_AddMaintenanceSheet> {
     setState(() => _saving = true);
     try {
       if (_batchAll) {
-        if (_members.isEmpty) await _loadMembers();
-        final existingForPeriod = widget.existingRecords
-            .where((r) => r.month == _month && r.year == _year)
-            .map((r) => r.houseno.toUpperCase())
-            .toSet();
-        int created = 0;
-        for (final m in _members) {
-          if (existingForPeriod.contains(m.houseno.toUpperCase())) continue;
-          await ApiService.addMaintenance({
-            'houseno': m.houseno,
-            'month': _month,
-            'year': _year,
-            'amount': amount,
-          });
-          created++;
-        }
+        final result = await ApiService.addMaintenanceBulk({
+          'month': _month,
+          'year': _year,
+          'amount': amount,
+        });
+        final created = result['created'] as int? ?? 0;
+        final skipped = result['skipped'] as int? ?? 0;
         if (!mounted) return;
         Navigator.of(context).pop();
         widget.onAdded();
@@ -553,7 +590,7 @@ class _AddMaintenanceSheetState extends State<_AddMaintenanceSheet> {
           context,
           title: 'Batch Billing Complete',
           subtitle: created > 0
-              ? 'Generated $created maintenance bill${created == 1 ? '' : 's'} for $_month $_year.'
+              ? 'Generated $created bill${created == 1 ? '' : 's'} for $_month $_year ($skipped skipped).'
               : 'All households were already billed for $_month $_year.',
         );
       } else {

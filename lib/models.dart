@@ -33,12 +33,14 @@ class MemberCredential {
 }
 
 class FamilyMember {
+  final int? id;
   final String name;
   final String contactno;
   final String age;
   final String gender;
 
   const FamilyMember({
+    this.id,
     required this.name,
     required this.contactno,
     required this.age,
@@ -46,6 +48,7 @@ class FamilyMember {
   });
 
   factory FamilyMember.fromJson(Map<String, dynamic> j) => FamilyMember(
+        id: j['id'] as int?,
         name: j['name'] ?? '',
         contactno: j['contactno'] ?? '',
         age: j['age'] ?? '',

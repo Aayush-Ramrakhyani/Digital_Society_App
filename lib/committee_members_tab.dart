@@ -79,16 +79,89 @@ class CommitteeMembersTabState extends State<CommitteeMembersTab> {
     }
   }
 
-  void _openAddFamilyMemberSheet(MemberWithFamily household) {
+  void _openMemberFormSheet(
+    MemberWithFamily household, {
+    FamilyMember? existing,
+  }) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _QuickAddMemberSheet(
+      builder: (_) => _MemberFormSheet(
         household: household,
+        existing: existing,
         onSaved: load,
       ),
     );
+  }
+
+  Future<void> _deleteFamilyMember(FamilyMember f) async {
+    if (f.id == null) return;
+    final g = context.griha;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Remove Member'),
+        content: Text('Remove "${f.name}" from this household?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: g.danger),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await ApiService.deleteFamilyMember(f.id!);
+      load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed: $e'), backgroundColor: g.danger),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteHousehold(MemberWithFamily household) async {
+    final g = context.griha;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Delete Household'),
+        content: Text(
+          'Delete ${household.familyname} (${household.houseno}) and all its members, complaints, and fee records?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: g.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await ApiService.deleteMember(household.houseno);
+      load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed: $e'), backgroundColor: g.danger),
+        );
+      }
+    }
   }
 
   void _openTowerUnitSheet(MemberWithFamily household) {
@@ -164,7 +237,7 @@ class CommitteeMembersTabState extends State<CommitteeMembersTab> {
                   TextButton.icon(
                     onPressed: () {
                       Navigator.pop(context);
-                      _openAddFamilyMemberSheet(household);
+                      _openMemberFormSheet(household);
                     },
                     icon: const Icon(Icons.person_add_rounded, size: 16),
                     label: const Text('Add'),
@@ -276,7 +349,14 @@ class CommitteeMembersTabState extends State<CommitteeMembersTab> {
                                     member: _filtered[i],
                                     onCall: _callPhone,
                                     onAddMember: () =>
-                                        _openAddFamilyMemberSheet(_filtered[i]),
+                                        _openMemberFormSheet(_filtered[i]),
+                                    onEditMember: (f) => _openMemberFormSheet(
+                                      _filtered[i],
+                                      existing: f,
+                                    ),
+                                    onDeleteMember: _deleteFamilyMember,
+                                    onDeleteHousehold: () =>
+                                        _deleteHousehold(_filtered[i]),
                                   ),
                                 ),
                               ),
@@ -469,11 +549,17 @@ class _MemberTile extends StatelessWidget {
   final MemberWithFamily member;
   final Future<void> Function(String phone) onCall;
   final VoidCallback onAddMember;
+  final void Function(FamilyMember member) onEditMember;
+  final void Function(FamilyMember member) onDeleteMember;
+  final VoidCallback onDeleteHousehold;
 
   const _MemberTile({
     required this.member,
     required this.onCall,
     required this.onAddMember,
+    required this.onEditMember,
+    required this.onDeleteMember,
+    required this.onDeleteHousehold,
   });
 
   @override
@@ -555,8 +641,11 @@ class _MemberTile extends StatelessWidget {
                     '${f.age} yrs · ${f.gender}',
                     style: TextStyle(fontSize: 12, color: g.textSecondary),
                   ),
-                  trailing: f.contactno.isNotEmpty
-                      ? InkWell(
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (f.contactno.isNotEmpty)
+                        InkWell(
                           borderRadius: BorderRadius.circular(10),
                           onTap: () => onCall(f.contactno),
                           child: Container(
@@ -585,20 +674,46 @@ class _MemberTile extends StatelessWidget {
                               ],
                             ),
                           ),
-                        )
-                      : null,
+                        ),
+                      if (f.id != null) ...[
+                        IconButton(
+                          tooltip: 'Edit member',
+                          icon: Icon(Icons.edit_outlined,
+                              size: 17, color: g.primary),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => onEditMember(f),
+                        ),
+                        IconButton(
+                          tooltip: 'Remove member',
+                          icon: Icon(Icons.delete_outline_rounded,
+                              size: 17, color: g.danger),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => onDeleteMember(f),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: onAddMember,
-                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
-                  label: const Text('Add Family Member',
-                      style: TextStyle(fontSize: 12.5)),
-                ),
+              child: Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: onDeleteHousehold,
+                    style: TextButton.styleFrom(foregroundColor: g.danger),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                    label: const Text('Delete Unit',
+                        style: TextStyle(fontSize: 12.5)),
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: onAddMember,
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
+                    label: const Text('Add Member',
+                        style: TextStyle(fontSize: 12.5)),
+                  ),
+                ],
               ),
             ),
           ],
@@ -608,25 +723,43 @@ class _MemberTile extends StatelessWidget {
   }
 }
 
-class _QuickAddMemberSheet extends StatefulWidget {
+class _MemberFormSheet extends StatefulWidget {
   final MemberWithFamily household;
+  final FamilyMember? existing;
   final VoidCallback onSaved;
 
-  const _QuickAddMemberSheet({
+  const _MemberFormSheet({
     required this.household,
+    this.existing,
     required this.onSaved,
   });
 
   @override
-  State<_QuickAddMemberSheet> createState() => _QuickAddMemberSheetState();
+  State<_MemberFormSheet> createState() => _MemberFormSheetState();
 }
 
-class _QuickAddMemberSheetState extends State<_QuickAddMemberSheet> {
+class _MemberFormSheetState extends State<_MemberFormSheet> {
   final _nameCtrl = TextEditingController();
   final _ageCtrl = TextEditingController();
   final _contactCtrl = TextEditingController();
   String _gender = 'Male';
   bool _saving = false;
+
+  bool get _isEdit => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.existing != null) {
+      final f = widget.existing!;
+      _nameCtrl.text = f.name;
+      _ageCtrl.text = f.age;
+      _contactCtrl.text = f.contactno;
+      if (['Male', 'Female', 'Other'].contains(f.gender)) {
+        _gender = f.gender;
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -645,21 +778,31 @@ class _QuickAddMemberSheetState extends State<_QuickAddMemberSheet> {
     }
     setState(() => _saving = true);
     try {
-      await ApiService.addFamilyMember({
-        'houseno': widget.household.houseno,
-        'name': _nameCtrl.text.trim(),
-        'contactno': _contactCtrl.text.trim(),
-        'age': _ageCtrl.text.trim(),
-        'gender': _gender,
-      });
+      if (_isEdit) {
+        await ApiService.updateFamilyMember(widget.existing!.id!, {
+          'name': _nameCtrl.text.trim(),
+          'contactno': _contactCtrl.text.trim(),
+          'age': _ageCtrl.text.trim(),
+          'gender': _gender,
+        });
+      } else {
+        await ApiService.addFamilyMember({
+          'houseno': widget.household.houseno,
+          'name': _nameCtrl.text.trim(),
+          'contactno': _contactCtrl.text.trim(),
+          'age': _ageCtrl.text.trim(),
+          'gender': _gender,
+        });
+      }
       if (!mounted) return;
       Navigator.pop(context);
       widget.onSaved();
       show3DSuccessDialog(
         context,
-        title: 'Member Added',
-        subtitle:
-            '${_nameCtrl.text.trim()} was added to ${widget.household.houseno}.',
+        title: _isEdit ? 'Member Updated' : 'Member Added',
+        subtitle: _isEdit
+            ? 'Updated details for ${_nameCtrl.text.trim()}.'
+            : '${_nameCtrl.text.trim()} was added to ${widget.household.houseno}.',
       );
     } catch (e) {
       if (!mounted) return;
@@ -704,7 +847,7 @@ class _QuickAddMemberSheetState extends State<_QuickAddMemberSheet> {
             ),
             const SizedBox(height: 16),
             Text(
-              'Add Member · ${widget.household.houseno}',
+              '${_isEdit ? 'Edit' : 'Add'} Member · ${widget.household.houseno}',
               style: AppTheme.display(context, size: 18),
             ),
             Text(
