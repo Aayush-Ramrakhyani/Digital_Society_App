@@ -10,8 +10,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'theme.dart';
+import 'api_service.dart';
+import 'committee_home.dart';
 import 'login_page.dart';
+import 'member_home.dart';
+import 'models.dart';
+import 'theme.dart';
 import 'widgets/griha_widgets.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -124,11 +128,22 @@ class _SplashScreenState extends State<SplashScreen>
 
     _main.forward();
 
-    _navTimer = Timer(const Duration(milliseconds: 3400), () {
+    final sessionFuture = ApiService.restoreSession();
+
+    _navTimer = Timer(const Duration(milliseconds: 3400), () async {
+      MemberCredential? restored;
+      try {
+        restored = await sessionFuture;
+      } catch (_) {}
       if (!mounted) return;
+      final Widget target = restored == null
+          ? const LoginPage()
+          : (restored.isCommittee
+              ? CommitteeHome(member: restored)
+              : MemberHome(member: restored));
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
-          pageBuilder: (_, __, ___) => const LoginPage(),
+          pageBuilder: (_, __, ___) => target,
           transitionsBuilder: (_, anim, __, child) =>
               FadeTransition(opacity: anim, child: child),
           transitionDuration: const Duration(milliseconds: 650),

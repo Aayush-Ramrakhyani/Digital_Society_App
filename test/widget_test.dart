@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:digital_society/login_page.dart';
 import 'package:digital_society/main.dart';
@@ -10,6 +11,7 @@ import 'package:digital_society/widgets/griha_widgets.dart';
 void main() {
   setUpAll(() {
     GoogleFonts.config.allowRuntimeFetching = false;
+    SharedPreferences.setMockInitialValues({});
   });
 
   testWidgets('DigitalSocietyApp renders SplashScreen and cancels timer cleanly',
@@ -170,5 +172,26 @@ void main() {
 
     expect(find.text('75%'), findsOneWidget);
     expect(find.text('Cleared'), findsOneWidget);
+  });
+
+  testWidgets('GrihaErrorState displays message and triggers retry callback',
+      (WidgetTester tester) async {
+    bool retried = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: GrihaErrorState(
+            message: 'Backend unavailable',
+            onRetry: () => retried = true,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Backend unavailable'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(retried, isTrue);
   });
 }

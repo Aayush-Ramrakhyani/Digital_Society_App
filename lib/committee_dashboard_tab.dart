@@ -35,6 +35,7 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
   DashboardStats? _stats;
   List<Notice> _recentNotices = [];
   bool _loading = true;
+  String? _error;
 
   @override
   void initState() {
@@ -43,7 +44,10 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
   }
 
   Future<void> load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final results = await Future.wait([
         ApiService.getStats(),
@@ -56,8 +60,13 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
           _loading = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = ApiService.friendlyError(e);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -210,6 +219,28 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
               itemCount: 3,
               cardHeight: 110,
               shrinkWrap: true,
+            )
+          else if (_error != null)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: g.dangerBg,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: g.danger.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.cloud_off_rounded, color: g.danger),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: g.danger, fontSize: 13),
+                    ),
+                  ),
+                  TextButton(onPressed: load, child: const Text('Retry')),
+                ],
+              ),
             )
           else if (_stats != null) ...[
             Text(

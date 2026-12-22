@@ -27,6 +27,7 @@ class CommitteeMembersTabState extends State<CommitteeMembersTab> {
   List<MemberWithFamily> _members = [];
   List<MemberWithFamily> _filtered = [];
   bool _loading = true;
+  String? _error;
   bool _towerView = false;
   String _search = '';
 
@@ -43,7 +44,10 @@ class CommitteeMembersTabState extends State<CommitteeMembersTab> {
   }
 
   Future<void> load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final data = await ApiService.getAllDetails();
       if (mounted) {
@@ -53,8 +57,13 @@ class CommitteeMembersTabState extends State<CommitteeMembersTab> {
           _loading = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = ApiService.friendlyError(e);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -329,7 +338,9 @@ class CommitteeMembersTabState extends State<CommitteeMembersTab> {
                 ? const GrihaShimmerList(itemCount: 4, cardHeight: 88)
                 : RefreshIndicator(
                     onRefresh: load,
-                    child: _filtered.isEmpty
+                    child: _error != null
+                        ? GrihaErrorState(message: _error!, onRetry: load)
+                        : _filtered.isEmpty
                         ? GrihaEmptyState(
                             icon: Icons.people_outline_rounded,
                             title: 'No households found',
@@ -775,6 +786,16 @@ class _MemberFormSheetState extends State<_MemberFormSheet> {
         const SnackBar(content: Text('Please enter member name')),
       );
       return;
+    }
+    final ageRaw = _ageCtrl.text.trim();
+    if (ageRaw.isNotEmpty) {
+      final parsedAge = int.tryParse(ageRaw);
+      if (parsedAge == null || parsedAge < 0 || parsedAge > 120) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please enter a valid age (0–120)')),
+        );
+        return;
+      }
     }
     setState(() => _saving = true);
     try {

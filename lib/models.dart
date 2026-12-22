@@ -28,6 +28,13 @@ class MemberCredential {
             j['must_change_password'] == 1,
       );
 
+  Map<String, dynamic> toJson() => {
+        'houseno': houseno,
+        'familyname': familyname,
+        'role': role,
+        'must_change_password': mustChangePassword,
+      };
+
   bool get isCommittee =>
       role == 'chairman' || role == 'secretary' || role == 'treasurer';
 }

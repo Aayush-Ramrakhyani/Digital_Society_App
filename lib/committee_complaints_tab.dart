@@ -26,6 +26,7 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
   List<Complaint> _complaints = [];
   List<Complaint> _filtered = [];
   bool _loading = true;
+  String? _error;
   String _search = '';
   String _statusFilter = 'All';
 
@@ -51,7 +52,10 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
   }
 
   Future<void> load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final data = await ApiService.getComplaints();
       if (mounted) {
@@ -61,8 +65,13 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
           _loading = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = ApiService.friendlyError(e);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -135,7 +144,9 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
               ? const GrihaShimmerList(itemCount: 4, cardHeight: 120)
               : RefreshIndicator(
                   onRefresh: load,
-                  child: _filtered.isEmpty
+                  child: _error != null
+                      ? GrihaErrorState(message: _error!, onRetry: load)
+                      : _filtered.isEmpty
                       ? GrihaEmptyState(
                           icon: Icons.inbox_rounded,
                           title: 'No complaints found',

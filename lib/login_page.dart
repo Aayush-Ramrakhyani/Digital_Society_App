@@ -112,11 +112,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      final raw = e.toString().replaceFirst('Exception: ', '');
-      final msg = raw.contains('SocketException') || raw.contains('ClientException')
-          ? 'Cannot reach server. Is the Python backend running?'
-          : raw;
-      _triggerErrorWobble(msg);
+      _triggerErrorWobble(ApiService.friendlyError(e));
     }
   }
 
@@ -185,6 +181,21 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                           ),
                         ),
                         const Spacer(),
+                        IconButton(
+                          tooltip: 'Configure server URL',
+                          icon: const Icon(Icons.dns_rounded, color: Colors.white),
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final changed = await showServerUrlDialog(context);
+                            if (!mounted || changed != true) return;
+                            setState(() => _error = null);
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text('Server: ${ApiService.baseUrl}'),
+                              ),
+                            );
+                          },
+                        ),
                         const ThemeToggleButton(),
                       ],
                     ),

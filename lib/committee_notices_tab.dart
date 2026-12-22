@@ -26,6 +26,7 @@ class CommitteeNoticesTabState extends State<CommitteeNoticesTab> {
   List<Notice> _notices = [];
   List<Notice> _filtered = [];
   bool _loading = true;
+  String? _error;
   String _search = '';
 
   @override
@@ -41,7 +42,10 @@ class CommitteeNoticesTabState extends State<CommitteeNoticesTab> {
   }
 
   Future<void> load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final data = await ApiService.getNotices();
       if (mounted) {
@@ -51,8 +55,13 @@ class CommitteeNoticesTabState extends State<CommitteeNoticesTab> {
           _loading = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = ApiService.friendlyError(e);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -131,7 +140,9 @@ class CommitteeNoticesTabState extends State<CommitteeNoticesTab> {
                 ? const GrihaShimmerList(itemCount: 4, cardHeight: 118)
                 : RefreshIndicator(
                     onRefresh: load,
-                    child: _filtered.isEmpty
+                    child: _error != null
+                        ? GrihaErrorState(message: _error!, onRetry: load)
+                        : _filtered.isEmpty
                         ? const GrihaEmptyState(
                             icon: Icons.campaign_outlined,
                             title: 'No notices issued yet',

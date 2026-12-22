@@ -25,6 +25,7 @@ class MemberDuesTab extends StatefulWidget {
 class _MemberDuesTabState extends State<MemberDuesTab> {
   List<Maintenance> _records = [];
   bool _loading = true;
+  String? _error;
   String _filter = 'All';
 
   static const _filters = ['All', 'Pending', 'Paid'];
@@ -36,7 +37,10 @@ class _MemberDuesTabState extends State<MemberDuesTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final data =
           await ApiService.getMemberMaintenance(widget.member.houseno);
@@ -46,8 +50,13 @@ class _MemberDuesTabState extends State<MemberDuesTab> {
           _loading = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = ApiService.friendlyError(e);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -174,7 +183,9 @@ class _MemberDuesTabState extends State<MemberDuesTab> {
       onRefresh: _load,
       child: _loading
           ? const GrihaShimmerList(itemCount: 4, cardHeight: 118)
-          : ListView(
+          : _error != null
+              ? GrihaErrorState(message: _error!, onRetry: _load)
+              : ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
               children: [
                 // Dues summary hero card with 3D gauge

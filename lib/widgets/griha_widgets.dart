@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../api_service.dart';
 import '../models.dart';
 import '../theme.dart';
 
@@ -1390,4 +1391,361 @@ Future<void> show3DSuccessDialog(
       ),
     ),
   );
+}
+
+// ── Reusable Error Banner / Retry View ───────────────────────────────────────
+
+class GrihaErrorState extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+  final bool showServerConfig;
+
+  const GrihaErrorState({
+    super.key,
+    required this.message,
+    required this.onRetry,
+    this.showServerConfig = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        const SizedBox(height: 52),
+        Center(
+          child: Container(
+            width: 84,
+            height: 84,
+            decoration: BoxDecoration(
+              color: g.dangerBg,
+              shape: BoxShape.circle,
+              border: Border.all(color: g.danger.withValues(alpha: 0.3)),
+            ),
+            child: Icon(Icons.cloud_off_rounded, size: 38, color: g.danger),
+          ),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          'Unable to load data',
+          textAlign: TextAlign.center,
+          style: AppTheme.display(context, size: 18),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: g.textSecondary, fontSize: 13, height: 1.4),
+        ),
+        const SizedBox(height: 20),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            ElevatedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Retry'),
+            ),
+            if (showServerConfig)
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final updated = await showServerUrlDialog(context);
+                  if (updated == true) onRetry();
+                },
+                icon: const Icon(Icons.dns_rounded, size: 18),
+                label: const Text('Server URL'),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ── Server URL Config Dialog ─────────────────────────────────────────────────
+
+Future<bool?> showServerUrlDialog(BuildContext context) async {
+  final ctrl = TextEditingController(text: ApiService.baseUrl);
+  String? error;
+
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final g = ctx.griha;
+        return AlertDialog(
+          title: const Text('Backend Server URL'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Point Griha to your society server (e.g. http://10.0.2.2:8000 for Android emulator or your LAN IP).',
+                style: TextStyle(fontSize: 12.5, color: g.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  labelText: 'Server URL',
+                  hintText: 'http://localhost:8000',
+                  errorText: error,
+                  prefixIcon: Icon(Icons.link_rounded, color: g.primary),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await ApiService.resetServerUrl();
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('Reset Default'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                try {
+                  await ApiService.setServerUrl(ctrl.text);
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  setState(() => error = ApiService.friendlyError(e));
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  ctrl.dispose();
+  return result;
+}
+
+// ── Change Password Sheet & Default-Password Banner ──────────────────────────
+
+class MustChangePasswordBanner extends StatelessWidget {
+  final VoidCallback onChangeNow;
+  final VoidCallback onDismiss;
+
+  const MustChangePasswordBanner({
+    super.key,
+    required this.onChangeNow,
+    required this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: g.warningBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: g.warning.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.shield_outlined, color: g.warningFg, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'You are using a default password. Update it to secure your account.',
+              style: TextStyle(fontSize: 12, color: g.warningFg, height: 1.3),
+            ),
+          ),
+          TextButton(
+            onPressed: onChangeNow,
+            style: TextButton.styleFrom(
+              foregroundColor: g.warningFg,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            child: const Text('Update', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          IconButton(
+            onPressed: onDismiss,
+            icon: Icon(Icons.close_rounded, size: 16, color: g.warningFg),
+            visualDensity: VisualDensity.compact,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<bool?> showChangePasswordSheet(BuildContext context) {
+  return showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => const _ChangePasswordSheet(),
+  );
+}
+
+class _ChangePasswordSheet extends StatefulWidget {
+  const _ChangePasswordSheet();
+
+  @override
+  State<_ChangePasswordSheet> createState() => _ChangePasswordSheetState();
+}
+
+class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
+  final _currentCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  bool _saving = false;
+  bool _obscure = true;
+  String? _error;
+
+  @override
+  void dispose() {
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final cur = _currentCtrl.text.trim();
+    final next = _newCtrl.text.trim();
+    final conf = _confirmCtrl.text.trim();
+
+    if (cur.isEmpty || next.isEmpty) {
+      setState(() => _error = 'Please fill in all password fields.');
+      return;
+    }
+    if (next.length < 6) {
+      setState(() => _error = 'New password must be at least 6 characters.');
+      return;
+    }
+    if (next != conf) {
+      setState(() => _error = 'New password and confirmation do not match.');
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await ApiService.changePassword(cur, next);
+      if (!mounted) return;
+      Navigator.pop(context, true);
+      show3DSuccessDialog(
+        context,
+        title: 'Password Updated',
+        subtitle: 'Your new password is active for future sign-ins.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = ApiService.friendlyError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return Container(
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        border: Border.all(color: g.surfaceBorder),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        14,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: g.divider,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Change Password', style: AppTheme.display(context, size: 19)),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _currentCtrl,
+              obscureText: _obscure,
+              decoration: InputDecoration(
+                labelText: 'Current Password',
+                prefixIcon: Icon(Icons.lock_outline_rounded, color: g.primary),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscure
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded,
+                    color: g.textSecondary,
+                  ),
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _newCtrl,
+              obscureText: _obscure,
+              decoration: InputDecoration(
+                labelText: 'New Password (min 6 chars)',
+                prefixIcon: Icon(Icons.key_rounded, color: g.primary),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _confirmCtrl,
+              obscureText: _obscure,
+              decoration: InputDecoration(
+                labelText: 'Confirm New Password',
+                prefixIcon: Icon(Icons.check_circle_outline_rounded, color: g.primary),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!, style: TextStyle(color: g.danger, fontSize: 12.5)),
+            ],
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _saving ? null : _submit,
+                child: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Text('Update Password'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

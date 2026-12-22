@@ -9,15 +9,38 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-/// Holds theme-mode preference and notifies listeners when toggled.
+/// Holds theme-mode preference and persists changes via SharedPreferences.
 class ThemeController extends ValueNotifier<ThemeMode> {
+  static const _prefKey = 'griha_theme_mode';
+
   ThemeController([super.initial = ThemeMode.light]);
 
   bool get isDark => value == ThemeMode.dark;
 
+  Future<void> loadSaved() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_prefKey);
+      if (saved == 'dark') {
+        value = ThemeMode.dark;
+      } else if (saved == 'light') {
+        value = ThemeMode.light;
+      }
+    } catch (_) {}
+  }
+
   void toggle() {
     value = isDark ? ThemeMode.light : ThemeMode.dark;
+    _save(value);
+  }
+
+  Future<void> _save(ThemeMode mode) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefKey, mode == ThemeMode.dark ? 'dark' : 'light');
+    } catch (_) {}
   }
 }
 

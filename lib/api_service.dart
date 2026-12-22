@@ -1,22 +1,166 @@
 /*
  * api_service.dart
  *
- * Centralised HTTP client for the FastAPI backend.
- * Authenticates via POST /login, caches the Bearer JWT in memory, and
- * attaches Authorization headers across all subsequent requests.
+ * Hardened HTTP client & session store for the FastAPI backend.
+ * Features:
+ *   - Configurable API base URL (--dart-define=API_BASE_URL or persisted override)
+ *   - Persistent JWT + user session restoration via SharedPreferences
+ *   - Request timeouts, unified ApiException mapping, and 401 session expiry hook
+ *   - Injectable http.Client for deterministic offline unit/widget testing
  */
 
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
 
-class ApiService {
-  // Android emulator : http://10.0.2.2:8000
-  // Flutter Web / physical device : http://localhost:8000  (or your PC's local IP)
-  static const String baseUrl = 'http://localhost:8000';
+class ApiException implements Exception {
+  final String message;
+  final int? statusCode;
+  final bool isUnauthorized;
+  final bool isNetworkError;
 
+  const ApiException(
+    this.message, {
+    this.statusCode,
+    this.isUnauthorized = false,
+    this.isNetworkError = false,
+  });
+
+  @override
+  String toString() => message;
+}
+
+class ApiService {
+  static const String defaultBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://localhost:8000',
+  );
+
+  static const Duration requestTimeout = Duration(seconds: 12);
+  static const String _tokenKey = 'griha_auth_token';
+  static const String _userKey = 'griha_user_json';
+  static const String _serverUrlKey = 'griha_server_url';
+
+  static String _baseUrl = defaultBaseUrl;
+  static String get baseUrl => _baseUrl;
+
+  static http.Client _client = http.Client();
   static String? _authToken;
+  static MemberCredential? _currentUser;
+
   static String? get authToken => _authToken;
+  static MemberCredential? get currentUser => _currentUser;
+
+  /// Invoked when an authenticated request returns HTTP 401.
+  static VoidCallback? onSessionExpired;
+
+  static void setClientForTesting(http.Client client) {
+    _client = client;
+  }
+
+  static void resetClient() {
+    _client = http.Client();
+  }
+
+  static String friendlyError(Object error) {
+    if (error is ApiException) return error.message;
+    return error.toString().replaceFirst('Exception: ', '');
+  }
+
+  static Future<void> setServerUrl(String rawUrl) async {
+    final trimmed = rawUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      throw const ApiException(
+        'Enter a valid http:// or https:// server URL.',
+      );
+    }
+    _baseUrl = trimmed;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_serverUrlKey, trimmed);
+    } catch (_) {}
+  }
+
+  static Future<void> resetServerUrl() async {
+    _baseUrl = defaultBaseUrl;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_serverUrlKey);
+    } catch (_) {}
+  }
+
+  /// Loads saved server URL & credentials and verifies the token against /me.
+  static Future<MemberCredential?> restoreSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedUrl = prefs.getString(_serverUrlKey);
+      if (savedUrl != null && savedUrl.isNotEmpty) {
+        _baseUrl = savedUrl;
+      }
+      _authToken = prefs.getString(_tokenKey);
+      final userRaw = prefs.getString(_userKey);
+      if (_authToken == null || userRaw == null) {
+        _authToken = null;
+        _currentUser = null;
+        return null;
+      }
+      _currentUser = MemberCredential.fromJson(
+        jsonDecode(userRaw) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      return _currentUser;
+    }
+
+    // Re-validate token with backend if reachable; keep cached user on offline timeout.
+    try {
+      final res = await _client
+          .get(Uri.parse('$_baseUrl/me'), headers: _headers())
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final refreshed = MemberCredential.fromJson(
+          jsonDecode(res.body) as Map<String, dynamic>,
+        );
+        await _persistSession(_authToken!, refreshed);
+        return refreshed;
+      }
+      if (res.statusCode == 401) {
+        await logout();
+        return null;
+      }
+    } catch (_) {
+      // Server offline; allow cached session to continue so user isn't locked out.
+    }
+    return _currentUser;
+  }
+
+  static Future<void> _persistSession(
+    String token,
+    MemberCredential user,
+  ) async {
+    _authToken = token;
+    _currentUser = user;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_tokenKey, token);
+      await prefs.setString(_userKey, jsonEncode(user.toJson()));
+    } catch (_) {}
+  }
+
+  static Future<void> logout() async {
+    _authToken = null;
+    _currentUser = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_tokenKey);
+      await prefs.remove(_userKey);
+    } catch (_) {}
+  }
 
   static Map<String, String> _headers({bool jsonBody = false}) => {
         if (jsonBody) 'Content-Type': 'application/json',
@@ -33,53 +177,109 @@ class ApiService {
     return fallback;
   }
 
+  static Future<http.Response> _send(
+    Future<http.Response> Function() request, {
+    bool isLoginRequest = false,
+  }) async {
+    try {
+      final res = await request().timeout(requestTimeout);
+      if (res.statusCode == 401 && !isLoginRequest && _authToken != null) {
+        await logout();
+        onSessionExpired?.call();
+        throw const ApiException(
+          'Session expired. Please sign in again.',
+          statusCode: 401,
+          isUnauthorized: true,
+        );
+      }
+      return res;
+    } on TimeoutException {
+      throw const ApiException(
+        'Request timed out. Check your connection and server URL.',
+        isNetworkError: true,
+      );
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      final msg = e.toString();
+      if (msg.contains('SocketException') ||
+          msg.contains('ClientException') ||
+          msg.contains('Connection refused') ||
+          msg.contains('Failed host lookup')) {
+        throw const ApiException(
+          'Cannot reach server. Check your network or server URL.',
+          isNetworkError: true,
+        );
+      }
+      throw ApiException(msg.replaceFirst('Exception: ', ''));
+    }
+  }
+
   static Future<T> _get<T>(String path, T Function(dynamic) parser) async {
-    final res = await http.get(
-      Uri.parse('$baseUrl$path'),
-      headers: _headers(),
+    final res = await _send(
+      () => _client.get(Uri.parse('$_baseUrl$path'), headers: _headers()),
     );
     if (res.statusCode == 200) return parser(jsonDecode(res.body));
-    throw Exception(_extractError(res, 'GET $path failed (${res.statusCode})'));
+    throw ApiException(
+      _extractError(res, 'GET $path failed (${res.statusCode})'),
+      statusCode: res.statusCode,
+      isUnauthorized: res.statusCode == 401,
+    );
   }
 
   static Future<Map<String, dynamic>> _post(
     String path,
-    Map<String, dynamic> body,
-  ) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl$path'),
-      headers: _headers(jsonBody: true),
-      body: jsonEncode(body),
+    Map<String, dynamic> body, {
+    bool isLoginRequest = false,
+  }) async {
+    final res = await _send(
+      () => _client.post(
+        Uri.parse('$_baseUrl$path'),
+        headers: _headers(jsonBody: true),
+        body: jsonEncode(body),
+      ),
+      isLoginRequest: isLoginRequest,
     );
     if (res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
-    throw Exception(_extractError(res, 'POST $path failed (${res.statusCode})'));
+    throw ApiException(
+      _extractError(res, 'POST $path failed (${res.statusCode})'),
+      statusCode: res.statusCode,
+      isUnauthorized: res.statusCode == 401,
+    );
   }
 
   static Future<Map<String, dynamic>> _put(
     String path,
     Map<String, dynamic> body,
   ) async {
-    final res = await http.put(
-      Uri.parse('$baseUrl$path'),
-      headers: _headers(jsonBody: true),
-      body: jsonEncode(body),
+    final res = await _send(
+      () => _client.put(
+        Uri.parse('$_baseUrl$path'),
+        headers: _headers(jsonBody: true),
+        body: jsonEncode(body),
+      ),
     );
     if (res.statusCode == 200) {
       return jsonDecode(res.body) as Map<String, dynamic>;
     }
-    throw Exception(_extractError(res, 'PUT $path failed (${res.statusCode})'));
+    throw ApiException(
+      _extractError(res, 'PUT $path failed (${res.statusCode})'),
+      statusCode: res.statusCode,
+      isUnauthorized: res.statusCode == 401,
+    );
   }
 
   static Future<void> _delete(String path) async {
-    final res = await http.delete(
-      Uri.parse('$baseUrl$path'),
-      headers: _headers(),
+    final res = await _send(
+      () => _client.delete(Uri.parse('$_baseUrl$path'), headers: _headers()),
     );
     if (res.statusCode >= 200 && res.statusCode < 300) return;
-    throw Exception(
+    throw ApiException(
       _extractError(res, 'DELETE $path failed (${res.statusCode})'),
+      statusCode: res.statusCode,
+      isUnauthorized: res.statusCode == 401,
     );
   }
 
@@ -89,26 +289,38 @@ class ApiService {
     String houseno,
     String password,
   ) async {
-    final data = await _post('/login', {
-      'houseno': houseno.trim().toUpperCase(),
-      'password': password.trim(),
-    });
-    _authToken = data['access_token'] as String?;
-    return MemberCredential.fromJson(data['user'] as Map<String, dynamic>);
-  }
-
-  static void logout() {
-    _authToken = null;
+    final data = await _post(
+      '/login',
+      {
+        'houseno': houseno.trim().toUpperCase(),
+        'password': password.trim(),
+      },
+      isLoginRequest: true,
+    );
+    final token = data['access_token'] as String? ?? '';
+    final user = MemberCredential.fromJson(data['user'] as Map<String, dynamic>);
+    await _persistSession(token, user);
+    return user;
   }
 
   static Future<void> changePassword(
     String currentPassword,
     String newPassword,
-  ) =>
-      _put('/auth/password', {
-        'current_password': currentPassword,
-        'new_password': newPassword,
-      });
+  ) async {
+    await _put('/auth/password', {
+      'current_password': currentPassword,
+      'new_password': newPassword,
+    });
+    if (_currentUser != null && _authToken != null) {
+      final updated = MemberCredential(
+        houseno: _currentUser!.houseno,
+        familyname: _currentUser!.familyname,
+        role: _currentUser!.role,
+        mustChangePassword: false,
+      );
+      await _persistSession(_authToken!, updated);
+    }
+  }
 
   // ── Members ────────────────────────────────────────────────────────────────
 

@@ -29,6 +29,7 @@ class _NoticesTabState extends State<NoticesTab> {
   List<Notice> _notices = [];
   List<Notice> _filtered = [];
   bool _loading = true;
+  String? _error;
   String _search = '';
 
   @override
@@ -51,7 +52,10 @@ class _NoticesTabState extends State<NoticesTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final data = await ApiService.getNotices();
       if (mounted) {
@@ -61,8 +65,13 @@ class _NoticesTabState extends State<NoticesTab> {
           _loading = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = ApiService.friendlyError(e);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -121,7 +130,9 @@ class _NoticesTabState extends State<NoticesTab> {
               ? const GrihaShimmerList(itemCount: 4, cardHeight: 124)
               : RefreshIndicator(
                   onRefresh: _load,
-                  child: _filtered.isEmpty
+                  child: _error != null
+                      ? GrihaErrorState(message: _error!, onRetry: _load)
+                      : _filtered.isEmpty
                       ? GrihaEmptyState(
                           icon: Icons.notifications_off_rounded,
                           title: _search.isNotEmpty

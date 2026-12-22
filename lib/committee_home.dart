@@ -30,10 +30,17 @@ class CommitteeHome extends StatefulWidget {
 
 class _CommitteeHomeState extends State<CommitteeHome> {
   int _idx = 0;
+  bool _showPasswordBanner = false;
   final _dashboardKey = GlobalKey<CommitteeDashboardTabState>();
   final _membersKey = GlobalKey<CommitteeMembersTabState>();
   final _complaintsKey = GlobalKey<CommitteeComplaintsTabState>();
   final _noticesKey = GlobalKey<CommitteeNoticesTabState>();
+
+  @override
+  void initState() {
+    super.initState();
+    _showPasswordBanner = widget.member.mustChangePassword;
+  }
 
   void _logout() {
     ApiService.logout();
@@ -113,26 +120,52 @@ class _CommitteeHomeState extends State<CommitteeHome> {
           ),
           const ThemeToggleButton(),
           IconButton(
+            icon: const Icon(Icons.key_rounded, color: Colors.white),
+            tooltip: 'Change Password',
+            onPressed: () async {
+              final changed = await showChangePasswordSheet(context);
+              if (changed == true && mounted) {
+                setState(() => _showPasswordBanner = false);
+              }
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.logout_rounded, color: Colors.white),
             tooltip: 'Logout',
             onPressed: _logout,
           ),
         ],
       ),
-      body: IndexedStack(
-        index: _idx,
+      body: Column(
         children: [
-          CommitteeDashboardTab(
-            key: _dashboardKey,
-            member: widget.member,
-            onNavigateTab: _switchTab,
-            onQuickAddNotice: _quickAddNotice,
-            onQuickAddFamily: _quickAddFamily,
+          if (_showPasswordBanner)
+            MustChangePasswordBanner(
+              onChangeNow: () async {
+                final changed = await showChangePasswordSheet(context);
+                if (changed == true && mounted) {
+                  setState(() => _showPasswordBanner = false);
+                }
+              },
+              onDismiss: () => setState(() => _showPasswordBanner = false),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _idx,
+              children: [
+                CommitteeDashboardTab(
+                  key: _dashboardKey,
+                  member: widget.member,
+                  onNavigateTab: _switchTab,
+                  onQuickAddNotice: _quickAddNotice,
+                  onQuickAddFamily: _quickAddFamily,
+                ),
+                CommitteeMembersTab(key: _membersKey),
+                CommitteeComplaintsTab(key: _complaintsKey),
+                CommitteeNoticesTab(key: _noticesKey, member: widget.member),
+                const CommitteeMaintenanceTab(),
+              ],
+            ),
           ),
-          CommitteeMembersTab(key: _membersKey),
-          CommitteeComplaintsTab(key: _complaintsKey),
-          CommitteeNoticesTab(key: _noticesKey, member: widget.member),
-          const CommitteeMaintenanceTab(),
         ],
       ),
       bottomNavigationBar: FloatingGlassNavBar(

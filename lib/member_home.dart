@@ -28,7 +28,14 @@ class MemberHome extends StatefulWidget {
 
 class _MemberHomeState extends State<MemberHome> {
   int _idx = 0;
+  bool _showPasswordBanner = false;
   final _complaintsKey = GlobalKey<ComplaintsTabState>();
+
+  @override
+  void initState() {
+    super.initState();
+    _showPasswordBanner = widget.member.mustChangePassword;
+  }
 
   void _logout() {
     ApiService.logout();
@@ -95,19 +102,48 @@ class _MemberHomeState extends State<MemberHome> {
           ),
           const ThemeToggleButton(),
           IconButton(
+            icon: const Icon(Icons.key_rounded, color: Colors.white),
+            tooltip: 'Change Password',
+            onPressed: () async {
+              final changed = await showChangePasswordSheet(context);
+              if (changed == true && mounted) {
+                setState(() => _showPasswordBanner = false);
+              }
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.logout_rounded, color: Colors.white),
             tooltip: 'Logout',
             onPressed: _logout,
           ),
         ],
       ),
-      body: IndexedStack(
-        index: _idx,
+      body: Column(
         children: [
-          NoticesTab(onOpenDues: _goToDues),
-          ComplaintsTab(key: _complaintsKey, houseno: widget.member.houseno),
-          MemberDuesTab(member: widget.member),
-          ProfileTab(member: widget.member, onOpenDues: _goToDues),
+          if (_showPasswordBanner)
+            MustChangePasswordBanner(
+              onChangeNow: () async {
+                final changed = await showChangePasswordSheet(context);
+                if (changed == true && mounted) {
+                  setState(() => _showPasswordBanner = false);
+                }
+              },
+              onDismiss: () => setState(() => _showPasswordBanner = false),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _idx,
+              children: [
+                NoticesTab(onOpenDues: _goToDues),
+                ComplaintsTab(
+                  key: _complaintsKey,
+                  houseno: widget.member.houseno,
+                ),
+                MemberDuesTab(member: widget.member),
+                ProfileTab(member: widget.member, onOpenDues: _goToDues),
+              ],
+            ),
+          ),
         ],
       ),
       floatingActionButton: _idx == 1

@@ -26,6 +26,7 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
   List<Maintenance> _records = [];
   List<Maintenance> _filtered = [];
   bool _loading = true;
+  String? _error;
   String _search = '';
   String _statusFilter = 'All';
 
@@ -47,7 +48,10 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final data = await ApiService.getMaintenance();
       if (mounted) {
@@ -57,8 +61,13 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
           _loading = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = ApiService.friendlyError(e);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -296,7 +305,9 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
                 ? const GrihaShimmerList(itemCount: 4, cardHeight: 96)
                 : RefreshIndicator(
                     onRefresh: _load,
-                    child: _filtered.isEmpty
+                    child: _error != null
+                        ? GrihaErrorState(message: _error!, onRetry: _load)
+                        : _filtered.isEmpty
                         ? const GrihaEmptyState(
                             icon: Icons.account_balance_wallet_outlined,
                             title: 'No maintenance records',
@@ -565,7 +576,13 @@ class _AddMaintenanceSheetState extends State<_AddMaintenanceSheet> {
   }
 
   Future<void> _save() async {
-    final amount = double.tryParse(_amountCtrl.text.trim()) ?? 1500;
+    final amount = double.tryParse(_amountCtrl.text.trim());
+    if (amount == null || amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a valid positive amount')),
+      );
+      return;
+    }
     if (!_batchAll && _houseCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please enter a house number')),
