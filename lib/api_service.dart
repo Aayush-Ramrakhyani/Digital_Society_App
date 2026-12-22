@@ -469,6 +469,60 @@ class ApiService {
         (d) => FinanceSummary.fromJson(d as Map<String, dynamic>),
       );
 
+  // ── Gate, Visitors, Vehicles & Emergency Directory ─────────────────────────
+
+  static Future<List<UnitSummary>> getUnits() => _get(
+        '/units',
+        (d) => (d as List).map((e) => UnitSummary.fromJson(e)).toList(),
+      );
+
+  static Future<List<VisitorLog>> getVisitors({String? status}) {
+    final query =
+        (status != null && status.isNotEmpty) ? '?status=$status' : '';
+    return _get(
+      '/visitors$query',
+      (d) => (d as List).map((e) => VisitorLog.fromJson(e)).toList(),
+    );
+  }
+
+  static Future<VisitorLog> logVisitor(Map<String, dynamic> data) =>
+      _post('/visitors', data).then(VisitorLog.fromJson);
+
+  static Future<VisitorLog> inviteGuest(Map<String, dynamic> data) =>
+      _post('/visitors/invite', data).then(VisitorLog.fromJson);
+
+  static Future<VisitorLog> verifyGuestPass(String passCode) =>
+      _post('/visitors/verify-pass', {'pass_code': passCode.trim()})
+          .then(VisitorLog.fromJson);
+
+  static Future<void> checkoutVisitor(int id) =>
+      _put('/visitors/$id/checkout', {});
+
+  static Future<List<VehicleRecord>> getVehicles({String? query}) {
+    final q = (query != null && query.trim().isNotEmpty)
+        ? '?q=${Uri.encodeQueryComponent(query.trim())}'
+        : '';
+    return _get(
+      '/vehicles$q',
+      (d) => (d as List).map((e) => VehicleRecord.fromJson(e)).toList(),
+    );
+  }
+
+  static Future<void> addVehicle(Map<String, dynamic> data) =>
+      _post('/vehicles', data);
+
+  static Future<void> deleteVehicle(int id) => _delete('/vehicles/$id');
+
+  static Future<List<EmergencyContact>> getContacts() => _get(
+        '/contacts',
+        (d) => (d as List).map((e) => EmergencyContact.fromJson(e)).toList(),
+      );
+
+  static Future<void> addContact(Map<String, dynamic> data) =>
+      _post('/contacts', data);
+
+  static Future<void> deleteContact(int id) => _delete('/contacts/$id');
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(

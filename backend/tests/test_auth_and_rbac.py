@@ -31,7 +31,7 @@ def test_passwords_are_hashed_and_never_returned(client: TestClient):
     # Verify raw DB stores bcrypt hashes, not plaintext
     with main.db_session() as conn:
         rows = conn.execute("SELECT houseno, password FROM members").fetchall()
-        assert len(rows) == 3
+        assert {r["houseno"] for r in rows} >= {"C001", "S001", "T001", "G001"}
         for r in rows:
             assert auth.is_bcrypt_hash(r["password"])
 

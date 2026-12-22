@@ -15,6 +15,7 @@ import 'models.dart';
 import 'theme.dart';
 import 'member_home.dart';
 import 'committee_home.dart';
+import 'guard_home.dart';
 import 'widgets/griha_widgets.dart';
 
 class LoginPage extends StatefulWidget {
@@ -101,9 +102,11 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       HapticFeedback.mediumImpact();
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
-          pageBuilder: (_, __, ___) => member.isCommittee
-              ? CommitteeHome(member: member)
-              : MemberHome(member: member),
+          pageBuilder: (_, __, ___) => member.isGuard
+              ? GuardHome(member: member)
+              : member.isCommittee
+                  ? CommitteeHome(member: member)
+                  : MemberHome(member: member),
           transitionsBuilder: (_, anim, __, child) =>
               FadeTransition(opacity: anim, child: child),
           transitionDuration: const Duration(milliseconds: 420),

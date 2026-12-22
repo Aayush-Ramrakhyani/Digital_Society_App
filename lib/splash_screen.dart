@@ -12,6 +12,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'api_service.dart';
 import 'committee_home.dart';
+import 'guard_home.dart';
 import 'login_page.dart';
 import 'member_home.dart';
 import 'models.dart';
@@ -138,9 +139,11 @@ class _SplashScreenState extends State<SplashScreen>
       if (!mounted) return;
       final Widget target = restored == null
           ? const LoginPage()
-          : (restored.isCommittee
-              ? CommitteeHome(member: restored)
-              : MemberHome(member: restored));
+          : (restored.isGuard
+              ? GuardHome(member: restored)
+              : restored.isCommittee
+                  ? CommitteeHome(member: restored)
+                  : MemberHome(member: restored));
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
           pageBuilder: (_, __, ___) => target,

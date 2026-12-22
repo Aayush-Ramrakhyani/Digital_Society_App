@@ -9,6 +9,7 @@
 
 import 'package:flutter/material.dart';
 import 'api_service.dart';
+import 'gate_directory_tab.dart';
 import 'models.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
@@ -208,6 +209,17 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                   label: 'Fee Ledger',
                   color: g.warningFg,
                   onTap: () => widget.onNavigateTab?.call(4),
+                ),
+                const SizedBox(width: 8),
+                _QuickActionPill(
+                  icon: Icons.security_rounded,
+                  label: 'Gate & SOS',
+                  color: g.success,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => GateDirectoryPage(member: widget.member),
+                    ),
+                  ),
                 ),
               ],
             ),

@@ -189,4 +189,92 @@ void main() {
     final csv = await ApiService.exportMaintenanceCsv();
     expect(csv, contains('A101'));
   });
+
+  test('gate visitor OTP, vehicles search and emergency contacts work',
+      () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/visitors/invite' && req.method == 'POST') {
+          return http.Response(
+            jsonEncode({
+              'id': 1,
+              'houseno': 'A101',
+              'visitor_name': 'Karan',
+              'phone': '999',
+              'purpose': 'Guest',
+              'vehicle_no': '',
+              'pass_code': '482910',
+              'status': 'Expected',
+              'logged_by': 'Sharma',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/visitors/verify-pass' && req.method == 'POST') {
+          return http.Response(
+            jsonEncode({
+              'id': 1,
+              'houseno': 'A101',
+              'visitor_name': 'Karan',
+              'phone': '999',
+              'purpose': 'Guest',
+              'vehicle_no': '',
+              'pass_code': '482910',
+              'status': 'Inside',
+              'entry_time': '2026-12-22 11:00',
+              'logged_by': 'Guard',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/vehicles' && req.method == 'GET') {
+          expect(req.url.queryParameters['q'], 'GJ01');
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 7,
+                'houseno': 'A101',
+                'plate_no': 'GJ01AB1234',
+                'vehicle_type': '4-Wheeler',
+                'model': 'Swift',
+                'parking_slot': 'P-04',
+                'familyname': 'Sharma',
+              }
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/contacts' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 1,
+                'name': 'Main Gate Security',
+                'role_label': 'Security',
+                'phone': '100',
+                'available_hours': '24x7',
+                'is_emergency': true,
+              }
+            ]),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final invite = await ApiService.inviteGuest({'visitor_name': 'Karan'});
+    expect(invite.passCode, '482910');
+    expect(invite.status, 'Expected');
+
+    final verified = await ApiService.verifyGuestPass('482910');
+    expect(verified.status, 'Inside');
+
+    final vehicles = await ApiService.getVehicles(query: 'GJ01');
+    expect(vehicles.single.plateNo, 'GJ01AB1234');
+    expect(vehicles.single.parkingSlot, 'P-04');
+
+    final contacts = await ApiService.getContacts();
+    expect(contacts.single.isEmergency, isTrue);
+  });
 }

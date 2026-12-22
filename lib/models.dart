@@ -37,6 +37,8 @@ class MemberCredential {
 
   bool get isCommittee =>
       role == 'chairman' || role == 'secretary' || role == 'treasurer';
+
+  bool get isGuard => role == 'guard';
 }
 
 class FamilyMember {
@@ -308,5 +310,116 @@ class FinanceSummary {
         expensesByCategory: (j['expenses_by_category'] as List? ?? [])
             .map((e) => ExpenseCategoryTotal.fromJson(e as Map<String, dynamic>))
             .toList(),
+      );
+}
+
+class UnitSummary {
+  final String houseno;
+  final String familyname;
+
+  const UnitSummary({required this.houseno, required this.familyname});
+
+  factory UnitSummary.fromJson(Map<String, dynamic> j) => UnitSummary(
+        houseno: j['houseno'] ?? '',
+        familyname: j['familyname'] ?? '',
+      );
+}
+
+class VisitorLog {
+  final int? id;
+  final String houseno;
+  final String visitorName;
+  final String phone;
+  final String purpose;
+  final String vehicleNo;
+  final String passCode;
+  final String status;
+  final String? entryTime;
+  final String? exitTime;
+  final String loggedBy;
+
+  const VisitorLog({
+    this.id,
+    required this.houseno,
+    required this.visitorName,
+    required this.phone,
+    required this.purpose,
+    required this.vehicleNo,
+    required this.passCode,
+    required this.status,
+    this.entryTime,
+    this.exitTime,
+    required this.loggedBy,
+  });
+
+  factory VisitorLog.fromJson(Map<String, dynamic> j) => VisitorLog(
+        id: j['id'] as int?,
+        houseno: j['houseno'] ?? '',
+        visitorName: j['visitor_name'] ?? '',
+        phone: j['phone'] ?? '',
+        purpose: j['purpose'] ?? 'Guest',
+        vehicleNo: j['vehicle_no'] ?? '',
+        passCode: j['pass_code'] ?? '',
+        status: j['status'] ?? 'Inside',
+        entryTime: j['entry_time'] as String?,
+        exitTime: j['exit_time'] as String?,
+        loggedBy: j['logged_by'] ?? '',
+      );
+}
+
+class VehicleRecord {
+  final int? id;
+  final String houseno;
+  final String plateNo;
+  final String vehicleType;
+  final String model;
+  final String parkingSlot;
+  final String? familyname;
+
+  const VehicleRecord({
+    this.id,
+    required this.houseno,
+    required this.plateNo,
+    required this.vehicleType,
+    required this.model,
+    required this.parkingSlot,
+    this.familyname,
+  });
+
+  factory VehicleRecord.fromJson(Map<String, dynamic> j) => VehicleRecord(
+        id: j['id'] as int?,
+        houseno: j['houseno'] ?? '',
+        plateNo: j['plate_no'] ?? '',
+        vehicleType: j['vehicle_type'] ?? '4-Wheeler',
+        model: j['model'] ?? '',
+        parkingSlot: j['parking_slot'] ?? '',
+        familyname: j['familyname'] as String?,
+      );
+}
+
+class EmergencyContact {
+  final int? id;
+  final String name;
+  final String roleLabel;
+  final String phone;
+  final String availableHours;
+  final bool isEmergency;
+
+  const EmergencyContact({
+    this.id,
+    required this.name,
+    required this.roleLabel,
+    required this.phone,
+    required this.availableHours,
+    required this.isEmergency,
+  });
+
+  factory EmergencyContact.fromJson(Map<String, dynamic> j) => EmergencyContact(
+        id: j['id'] as int?,
+        name: j['name'] ?? '',
+        roleLabel: j['role_label'] ?? '',
+        phone: j['phone'] ?? '',
+        availableHours: j['available_hours'] ?? '24x7',
+        isEmergency: j['is_emergency'] == true || j['is_emergency'] == 1,
       );
 }

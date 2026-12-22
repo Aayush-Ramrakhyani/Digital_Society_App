@@ -13,6 +13,7 @@ import 'theme.dart';
 import 'notices_tab.dart';
 import 'complaints_tab.dart';
 import 'member_dues_tab.dart';
+import 'gate_directory_tab.dart';
 import 'profile_tab.dart';
 import 'add_complaint_page.dart';
 import 'login_page.dart';
@@ -140,6 +141,7 @@ class _MemberHomeState extends State<MemberHome> {
                   houseno: widget.member.houseno,
                 ),
                 MemberDuesTab(member: widget.member),
+                GateDirectoryTab(member: widget.member),
                 ProfileTab(member: widget.member, onOpenDues: _goToDues),
               ],
             ),
@@ -171,6 +173,11 @@ class _MemberHomeState extends State<MemberHome> {
             icon: Icon(Icons.account_balance_wallet_outlined),
             selectedIcon: Icon(Icons.account_balance_wallet_rounded),
             label: 'Dues',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.security_outlined),
+            selectedIcon: Icon(Icons.security_rounded),
+            label: 'Gate',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),

@@ -16,6 +16,8 @@ load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 logger = logging.getLogger("griha.auth")
 
 COMMITTEE_ROLES = frozenset({"chairman", "secretary", "treasurer"})
+GUARD_ROLES = frozenset({"guard"})
+ALL_ROLES = COMMITTEE_ROLES | GUARD_ROLES | {"member"}
 JWT_ALGORITHM = "HS256"
 TOKEN_EXPIRE_MINUTES = int(os.getenv("GRIHA_TOKEN_EXPIRE_MINUTES", "1440"))
 

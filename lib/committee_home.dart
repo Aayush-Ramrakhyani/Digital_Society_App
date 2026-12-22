@@ -15,6 +15,7 @@ import 'committee_members_tab.dart';
 import 'committee_complaints_tab.dart';
 import 'committee_notices_tab.dart';
 import 'committee_maintenance_tab.dart';
+import 'gate_directory_tab.dart';
 import 'add_member_page.dart';
 import 'add_notice_page.dart';
 import 'login_page.dart';
@@ -117,6 +118,17 @@ class _CommitteeHomeState extends State<CommitteeHome> {
                 ),
               ),
             ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.security_rounded, color: Colors.white),
+            tooltip: 'Gate, Vehicles & SOS',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => GateDirectoryPage(member: widget.member),
+                ),
+              );
+            },
           ),
           const ThemeToggleButton(),
           IconButton(

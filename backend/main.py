@@ -3,6 +3,7 @@ import csv
 from datetime import datetime
 import io
 import os
+import secrets
 import sqlite3
 from typing import List, Optional
 
@@ -13,7 +14,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from auth import (
+    ALL_ROLES,
     COMMITTEE_ROLES,
+    GUARD_ROLES,
     create_access_token,
     decode_access_token,
     hash_password,
@@ -71,6 +74,10 @@ def _resolve_month(month: str) -> tuple[str, int]:
 
 def _today_iso() -> str:
     return datetime.now().strftime("%Y-%m-%d")
+
+
+def _now_stamp() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
 def get_db() -> sqlite3.Connection:
@@ -178,7 +185,61 @@ def init_db() -> None:
                 notes       TEXT DEFAULT '',
                 recorded_by TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS visitors (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                houseno      TEXT NOT NULL,
+                visitor_name TEXT NOT NULL,
+                phone        TEXT DEFAULT '',
+                purpose      TEXT NOT NULL DEFAULT 'Guest',
+                vehicle_no   TEXT DEFAULT '',
+                pass_code    TEXT DEFAULT '',
+                status       TEXT NOT NULL DEFAULT 'Inside',
+                entry_time   TEXT,
+                exit_time    TEXT,
+                logged_by    TEXT NOT NULL,
+                FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS vehicles (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                houseno      TEXT NOT NULL,
+                plate_no     TEXT NOT NULL,
+                vehicle_type TEXT NOT NULL DEFAULT '4-Wheeler',
+                model        TEXT DEFAULT '',
+                parking_slot TEXT DEFAULT '',
+                FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS contacts (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                name            TEXT NOT NULL,
+                role_label      TEXT NOT NULL,
+                phone           TEXT NOT NULL,
+                available_hours TEXT DEFAULT '24x7',
+                is_emergency    INTEGER DEFAULT 0
+            );
         """)
+
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_plate_unique
+            ON vehicles(UPPER(plate_no))
+            """
+        )
+
+        if conn.execute("SELECT COUNT(*) FROM contacts").fetchone()[0] == 0:
+            conn.executemany(
+                """
+                INSERT INTO contacts (name, role_label, phone, available_hours, is_emergency)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                [
+                    ("Main Gate Security", "Security", "100", "24x7", 1),
+                    ("Ambulance Helpline", "Emergency", "108", "24x7", 1),
+                    ("Fire & Rescue", "Emergency", "101", "24x7", 1),
+                ],
+            )
 
         conn.execute(
             """
@@ -266,6 +327,12 @@ def init_db() -> None:
                 "treasurer",
                 os.getenv("GRIHA_DEFAULT_TREASURER_PW", "treasurer123"),
             ),
+            (
+                "G001",
+                "Main Gate Security",
+                "guard",
+                os.getenv("GRIHA_DEFAULT_GUARD_PW", "guard123"),
+            ),
         ]
         for houseno, name, role, default_pw in seeds:
             conn.execute(
@@ -326,6 +393,15 @@ def require_committee(user: dict = Depends(get_current_user)) -> dict:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Committee access required.",
+        )
+    return user
+
+
+def require_guard_or_committee(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] not in (COMMITTEE_ROLES | GUARD_ROLES):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Security guard or committee access required.",
         )
     return user
 
@@ -454,6 +530,42 @@ class ExpenseCreate(BaseModel):
     notes: str = ""
 
 
+class VisitorLogCreate(BaseModel):
+    houseno: str
+    visitor_name: str
+    phone: str = ""
+    purpose: str = "Guest"
+    vehicle_no: str = ""
+
+
+class GuestInviteCreate(BaseModel):
+    houseno: Optional[str] = None
+    visitor_name: str
+    phone: str = ""
+    purpose: str = "Guest"
+    vehicle_no: str = ""
+
+
+class GuestPassVerify(BaseModel):
+    pass_code: str = Field(min_length=4)
+
+
+class VehicleCreate(BaseModel):
+    houseno: Optional[str] = None
+    plate_no: str = Field(min_length=3)
+    vehicle_type: str = "4-Wheeler"
+    model: str = ""
+    parking_slot: str = ""
+
+
+class ContactCreate(BaseModel):
+    name: str
+    role_label: str
+    phone: str = Field(min_length=3)
+    available_hours: str = "24x7"
+    is_emergency: bool = False
+
+
 # ── Public & Auth Routes ───────────────────────────────────────────────────────
 
 
@@ -565,7 +677,7 @@ def get_members(_: dict = Depends(require_committee)):
 @app.post("/members")
 def add_member(m: MemberCreate, _: dict = Depends(require_committee)):
     houseno = m.houseno.strip().upper()
-    role = m.role if m.role in (COMMITTEE_ROLES | {"member"}) else "member"
+    role = m.role if m.role in ALL_ROLES else "member"
     with db_session() as conn:
         try:
             conn.execute(
@@ -596,7 +708,7 @@ def update_member(
         updates.append("familyname = ?")
         params.append(u.familyname.strip())
     if u.role is not None:
-        if u.role not in (COMMITTEE_ROLES | {"member"}):
+        if u.role not in ALL_ROLES:
             raise HTTPException(status_code=400, detail="Invalid role")
         updates.append("role = ?")
         params.append(u.role)
@@ -1388,6 +1500,345 @@ def get_finance_summary(_: dict = Depends(require_committee)):
             {"category": c["category"], "total": float(c["total"])} for c in cats
         ],
     }
+
+
+# ── Gatekeeper, Visitors & Guest Passes ────────────────────────────────────────
+
+
+@app.get("/units")
+def get_unit_directory(_: dict = Depends(require_guard_or_committee)):
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT houseno, familyname FROM members WHERE role = 'member' ORDER BY houseno"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/visitors")
+def get_visitors(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: dict = Depends(get_current_user),
+):
+    clauses = []
+    params: list = []
+
+    if user["role"] not in (COMMITTEE_ROLES | GUARD_ROLES):
+        clauses.append("UPPER(houseno) = UPPER(?)")
+        params.append(user["houseno"])
+
+    if status_filter:
+        clauses.append("status = ?")
+        params.append(status_filter)
+
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    sql = f"SELECT * FROM visitors {where} ORDER BY id DESC"
+
+    with db_session() as conn:
+        if limit is not None:
+            rows = conn.execute(f"{sql} LIMIT ? OFFSET ?", [*params, limit, offset]).fetchall()
+        else:
+            rows = conn.execute(f"{sql} LIMIT -1 OFFSET ?", [*params, offset]).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/visitors")
+def log_walkin_visitor(
+    v: VisitorLogCreate,
+    user: dict = Depends(require_guard_or_committee),
+):
+    houseno = v.houseno.strip().upper()
+    with db_session() as conn:
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO visitors
+                    (houseno, visitor_name, phone, purpose, vehicle_no, status, entry_time, logged_by)
+                VALUES (?, ?, ?, ?, ?, 'Inside', ?, ?)
+                """,
+                (
+                    houseno,
+                    v.visitor_name.strip(),
+                    v.phone.strip(),
+                    v.purpose.strip() or "Guest",
+                    v.vehicle_no.strip().upper(),
+                    _now_stamp(),
+                    user["familyname"],
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM visitors WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return dict(row)
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Referenced house number does not exist",
+            ) from exc
+
+
+@app.post("/visitors/invite")
+def invite_guest(
+    inv: GuestInviteCreate,
+    user: dict = Depends(get_current_user),
+):
+    if user["role"] in COMMITTEE_ROLES and inv.houseno:
+        target_house = inv.houseno.strip().upper()
+    else:
+        if inv.houseno and inv.houseno.strip().upper() != user["houseno"].upper():
+            raise HTTPException(
+                status_code=403,
+                detail="Residents can only create guest passes for their own unit.",
+            )
+        target_house = user["houseno"].upper()
+
+    pass_code = f"{secrets.randbelow(900000) + 100000}"
+    with db_session() as conn:
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO visitors
+                    (houseno, visitor_name, phone, purpose, vehicle_no, pass_code, status, logged_by)
+                VALUES (?, ?, ?, ?, ?, ?, 'Expected', ?)
+                """,
+                (
+                    target_house,
+                    inv.visitor_name.strip(),
+                    inv.phone.strip(),
+                    inv.purpose.strip() or "Guest",
+                    inv.vehicle_no.strip().upper(),
+                    pass_code,
+                    user["familyname"],
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM visitors WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return dict(row)
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Referenced house number does not exist",
+            ) from exc
+
+
+@app.post("/visitors/verify-pass")
+def verify_guest_pass(
+    req: GuestPassVerify,
+    user: dict = Depends(require_guard_or_committee),
+):
+    code = req.pass_code.strip()
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT * FROM visitors
+            WHERE pass_code = ? AND status = 'Expected'
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (code,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Invalid or already used guest pass code.",
+            )
+        conn.execute(
+            """
+            UPDATE visitors
+            SET status = 'Inside', entry_time = ?, logged_by = ?
+            WHERE id = ?
+            """,
+            (_now_stamp(), user["familyname"], row["id"]),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM visitors WHERE id = ?", (row["id"],)
+        ).fetchone()
+    return dict(updated)
+
+
+@app.put("/visitors/{visitor_id}/checkout")
+def checkout_visitor(
+    visitor_id: int,
+    _: dict = Depends(require_guard_or_committee),
+):
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            UPDATE visitors
+            SET status = 'Exited', exit_time = ?
+            WHERE id = ? AND status = 'Inside'
+            """,
+            (_now_stamp(), visitor_id),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Active inside visitor not found",
+            )
+    return {"response": "checked out"}
+
+
+# ── Vehicle & Parking Registry ─────────────────────────────────────────────────
+
+
+@app.get("/vehicles")
+def get_vehicles(
+    q: Optional[str] = None,
+    _: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        if q and q.strip():
+            like = f"%{q.strip()}%"
+            rows = conn.execute(
+                """
+                SELECT v.*, m.familyname
+                FROM vehicles v
+                JOIN members m ON UPPER(v.houseno) = UPPER(m.houseno)
+                WHERE UPPER(v.plate_no) LIKE UPPER(?)
+                   OR UPPER(v.houseno) LIKE UPPER(?)
+                   OR UPPER(v.parking_slot) LIKE UPPER(?)
+                ORDER BY v.houseno, v.plate_no
+                """,
+                (like, like, like),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT v.*, m.familyname
+                FROM vehicles v
+                JOIN members m ON UPPER(v.houseno) = UPPER(m.houseno)
+                ORDER BY v.houseno, v.plate_no
+                """
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/vehicles")
+def add_vehicle(
+    v: VehicleCreate,
+    user: dict = Depends(get_current_user),
+):
+    if user["role"] in COMMITTEE_ROLES and v.houseno:
+        target_house = v.houseno.strip().upper()
+    else:
+        if v.houseno and v.houseno.strip().upper() != user["houseno"].upper():
+            raise HTTPException(
+                status_code=403,
+                detail="Residents can only register vehicles for their own house.",
+            )
+        target_house = user["houseno"].upper()
+
+    plate = v.plate_no.strip().upper().replace(" ", "")
+    with db_session() as conn:
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO vehicles (houseno, plate_no, vehicle_type, model, parking_slot)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    target_house,
+                    plate,
+                    v.vehicle_type.strip() or "4-Wheeler",
+                    v.model.strip(),
+                    v.parking_slot.strip().upper(),
+                ),
+            )
+            conn.commit()
+            return {"id": cur.lastrowid, "plate_no": plate, "houseno": target_house}
+        except sqlite3.IntegrityError as exc:
+            msg = str(exc).lower()
+            if "unique" in msg:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Vehicle plate {plate} is already registered",
+                ) from exc
+            raise HTTPException(
+                status_code=400,
+                detail="Referenced house number does not exist",
+            ) from exc
+
+
+@app.delete("/vehicles/{vehicle_id}")
+def delete_vehicle(
+    vehicle_id: int,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id, houseno FROM vehicles WHERE id = ?", (vehicle_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+        if (
+            user["role"] not in COMMITTEE_ROLES
+            and row["houseno"].upper() != user["houseno"].upper()
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="You can only remove your own registered vehicles.",
+            )
+        conn.execute("DELETE FROM vehicles WHERE id = ?", (vehicle_id,))
+        conn.commit()
+    return {"response": "deleted"}
+
+
+# ── Emergency & Society Vendor Contacts ────────────────────────────────────────
+
+
+@app.get("/contacts")
+def get_contacts(_: dict = Depends(get_current_user)):
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM contacts ORDER BY is_emergency DESC, name ASC"
+        ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "role_label": r["role_label"],
+            "phone": r["phone"],
+            "available_hours": r["available_hours"],
+            "is_emergency": bool(r["is_emergency"]),
+        }
+        for r in rows
+    ]
+
+
+@app.post("/contacts")
+def add_contact(c: ContactCreate, _: dict = Depends(require_committee)):
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO contacts (name, role_label, phone, available_hours, is_emergency)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                c.name.strip(),
+                c.role_label.strip(),
+                c.phone.strip(),
+                c.available_hours.strip() or "24x7",
+                1 if c.is_emergency else 0,
+            ),
+        )
+        conn.commit()
+        return {"id": cur.lastrowid, "response": "contact added"}
+
+
+@app.delete("/contacts/{contact_id}")
+def delete_contact(contact_id: int, _: dict = Depends(require_committee)):
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM contacts WHERE id = ?", (contact_id,))
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Contact not found")
+    return {"response": "deleted"}
 
 
 # ── Stats (committee dashboard) ────────────────────────────────────────────────
