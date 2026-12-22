@@ -152,6 +152,7 @@ class Maintenance {
   String status;
   String? paidDate;
   String? transactionId;
+  String? paymentNote;
   String? familyname;
 
   Maintenance({
@@ -163,6 +164,7 @@ class Maintenance {
     required this.status,
     this.paidDate,
     this.transactionId,
+    this.paymentNote,
     this.familyname,
   });
 
@@ -175,6 +177,7 @@ class Maintenance {
         status: j['status'] ?? 'Pending',
         paidDate: j['paid_date'] as String?,
         transactionId: j['transaction_id'] as String?,
+        paymentNote: j['payment_note'] as String?,
         familyname: j['familyname'] as String?,
       );
 }
@@ -200,5 +203,110 @@ class DashboardStats {
         totalComplaints: j['total_complaints'] ?? 0,
         totalNotices: j['total_notices'] ?? 0,
         pendingMaintenance: j['pending_maintenance'] ?? 0,
+      );
+}
+
+class SocietySettings {
+  final String societyName;
+  final String upiId;
+  final String bankName;
+  final String accountNumber;
+  final String ifscCode;
+  final double defaultMonthlyFee;
+
+  const SocietySettings({
+    this.societyName = 'Griha Society',
+    this.upiId = 'societyupi@okaxis',
+    this.bankName = '',
+    this.accountNumber = '',
+    this.ifscCode = '',
+    this.defaultMonthlyFee = 1500,
+  });
+
+  factory SocietySettings.fromJson(Map<String, dynamic> j) => SocietySettings(
+        societyName: j['society_name'] ?? 'Griha Society',
+        upiId: j['upi_id'] ?? 'societyupi@okaxis',
+        bankName: j['bank_name'] ?? '',
+        accountNumber: j['account_number'] ?? '',
+        ifscCode: j['ifsc_code'] ?? '',
+        defaultMonthlyFee: (j['default_monthly_fee'] ?? 1500).toDouble(),
+      );
+}
+
+class SocietyExpense {
+  final int? id;
+  final String title;
+  final String category;
+  final double amount;
+  final String date;
+  final String paidTo;
+  final String notes;
+  final String recordedBy;
+
+  const SocietyExpense({
+    this.id,
+    required this.title,
+    required this.category,
+    required this.amount,
+    required this.date,
+    required this.paidTo,
+    required this.notes,
+    required this.recordedBy,
+  });
+
+  factory SocietyExpense.fromJson(Map<String, dynamic> j) => SocietyExpense(
+        id: j['id'] as int?,
+        title: j['title'] ?? '',
+        category: j['category'] ?? 'Other',
+        amount: (j['amount'] ?? 0).toDouble(),
+        date: j['date'] ?? '',
+        paidTo: j['paid_to'] ?? '',
+        notes: j['notes'] ?? '',
+        recordedBy: j['recorded_by'] ?? '',
+      );
+}
+
+class ExpenseCategoryTotal {
+  final String category;
+  final double total;
+
+  const ExpenseCategoryTotal({required this.category, required this.total});
+
+  factory ExpenseCategoryTotal.fromJson(Map<String, dynamic> j) =>
+      ExpenseCategoryTotal(
+        category: j['category'] ?? 'Other',
+        total: (j['total'] ?? 0).toDouble(),
+      );
+}
+
+class FinanceSummary {
+  final double totalBilled;
+  final double totalCollected;
+  final double totalPending;
+  final int verifyingCount;
+  final double totalExpenses;
+  final double netBalance;
+  final List<ExpenseCategoryTotal> expensesByCategory;
+
+  const FinanceSummary({
+    required this.totalBilled,
+    required this.totalCollected,
+    required this.totalPending,
+    required this.verifyingCount,
+    required this.totalExpenses,
+    required this.netBalance,
+    required this.expensesByCategory,
+  });
+
+  factory FinanceSummary.fromJson(Map<String, dynamic> j) => FinanceSummary(
+        totalBilled: (j['total_billed'] ?? 0).toDouble(),
+        totalCollected: (j['total_collected'] ?? 0).toDouble(),
+        totalPending: (j['total_pending'] ?? 0).toDouble(),
+        verifyingCount: j['verifying_count'] ?? 0,
+        totalExpenses: (j['total_expenses'] ?? 0).toDouble(),
+        netBalance: (j['net_balance'] ?? 0).toDouble(),
+        expensesByCategory: (j['expenses_by_category'] as List? ?? [])
+            .map((e) => ExpenseCategoryTotal.fromJson(e as Map<String, dynamic>))
+            .toList(),
       );
 }

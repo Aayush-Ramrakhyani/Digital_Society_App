@@ -1,11 +1,14 @@
 from contextlib import contextmanager
+import csv
 from datetime import datetime
+import io
 import os
 import sqlite3
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
@@ -151,9 +154,39 @@ def init_db() -> None:
                 status         TEXT DEFAULT 'Pending',
                 paid_date      TEXT,
                 transaction_id TEXT,
+                payment_note   TEXT,
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS society_settings (
+                id                  INTEGER PRIMARY KEY CHECK (id = 1),
+                society_name        TEXT NOT NULL DEFAULT 'Griha Society',
+                upi_id              TEXT NOT NULL DEFAULT 'societyupi@okaxis',
+                bank_name           TEXT DEFAULT '',
+                account_number      TEXT DEFAULT '',
+                ifsc_code           TEXT DEFAULT '',
+                default_monthly_fee REAL DEFAULT 1500
+            );
+
+            CREATE TABLE IF NOT EXISTS expenses (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                title       TEXT NOT NULL,
+                category    TEXT NOT NULL DEFAULT 'Other',
+                amount      REAL NOT NULL,
+                date        TEXT NOT NULL,
+                paid_to     TEXT DEFAULT '',
+                notes       TEXT DEFAULT '',
+                recorded_by TEXT NOT NULL
+            );
         """)
+
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO society_settings
+                (id, society_name, upi_id, default_monthly_fee)
+            VALUES (1, 'Griha Society', 'societyupi@okaxis', 1500)
+            """
+        )
 
         # Schema migrations for existing databases
         member_cols = {
@@ -172,6 +205,10 @@ def init_db() -> None:
         if "month_num" not in maint_cols:
             conn.execute(
                 "ALTER TABLE maintenance ADD COLUMN month_num INTEGER DEFAULT 0"
+            )
+        if "payment_note" not in maint_cols:
+            conn.execute(
+                "ALTER TABLE maintenance ADD COLUMN payment_note TEXT"
             )
 
         # Backfill month_num for chronological sorting
@@ -392,6 +429,29 @@ class MaintenanceUpdate(BaseModel):
     status: str
     paid_date: Optional[str] = None
     transaction_id: Optional[str] = None
+
+
+class PaymentSubmission(BaseModel):
+    transaction_id: str = Field(min_length=3)
+    payment_note: Optional[str] = None
+
+
+class SocietySettingsUpdate(BaseModel):
+    society_name: Optional[str] = None
+    upi_id: Optional[str] = None
+    bank_name: Optional[str] = None
+    account_number: Optional[str] = None
+    ifsc_code: Optional[str] = None
+    default_monthly_fee: Optional[float] = Field(default=None, gt=0)
+
+
+class ExpenseCreate(BaseModel):
+    title: str
+    category: str = "Other"
+    amount: float = Field(gt=0)
+    date: Optional[str] = None
+    paid_to: str = ""
+    notes: str = ""
 
 
 # ── Public & Auth Routes ───────────────────────────────────────────────────────
@@ -944,6 +1004,54 @@ def get_maintenance(
     return [dict(r) for r in rows]
 
 
+@app.get("/maintenance/export.csv")
+def export_maintenance_csv(_: dict = Depends(require_committee)):
+    with db_session() as conn:
+        rows = conn.execute("""
+            SELECT ma.id, ma.houseno, m.familyname, ma.month, ma.year,
+                   ma.amount, ma.status, ma.paid_date, ma.transaction_id, ma.payment_note
+            FROM maintenance ma
+            JOIN members m ON UPPER(ma.houseno) = UPPER(m.houseno)
+            ORDER BY CAST(ma.year AS INTEGER) DESC, ma.month_num DESC, ma.id DESC
+        """).fetchall()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "ID",
+        "HouseNo",
+        "FamilyName",
+        "Month",
+        "Year",
+        "Amount",
+        "Status",
+        "PaidDate",
+        "TransactionID",
+        "PaymentNote",
+    ])
+    for r in rows:
+        writer.writerow([
+            r["id"],
+            r["houseno"],
+            r["familyname"],
+            r["month"],
+            r["year"],
+            f"{r['amount']:.2f}",
+            r["status"],
+            r["paid_date"] or "",
+            r["transaction_id"] or "",
+            r["payment_note"] or "",
+        ])
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="griha_maintenance_ledger.csv"'
+        },
+    )
+
+
 @app.get("/maintenance/{houseno}")
 def get_member_maintenance(
     houseno: str,
@@ -1042,6 +1150,47 @@ def add_maintenance_bulk(
     return {"created": created, "skipped": skipped, "month": month_name, "year": year}
 
 
+@app.post("/maintenance/{maintenance_id}/submit-payment")
+def submit_maintenance_payment(
+    maintenance_id: int,
+    sub: PaymentSubmission,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id, houseno, status FROM maintenance WHERE id = ?",
+            (maintenance_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Maintenance record not found")
+        if user["role"] not in COMMITTEE_ROLES and row["houseno"].upper() != user["houseno"].upper():
+            raise HTTPException(
+                status_code=403,
+                detail="You can only submit payment proof for your own household.",
+            )
+        if row["status"] == "Paid":
+            raise HTTPException(status_code=400, detail="This bill is already marked Paid.")
+
+        conn.execute(
+            """
+            UPDATE maintenance
+            SET status = 'Verifying',
+                transaction_id = ?,
+                payment_note = ?,
+                paid_date = ?
+            WHERE id = ?
+            """,
+            (
+                sub.transaction_id.strip(),
+                (sub.payment_note or "").strip() or None,
+                _today_iso(),
+                maintenance_id,
+            ),
+        )
+        conn.commit()
+    return {"response": "payment submitted for verification"}
+
+
 @app.put("/maintenance/{maintenance_id}")
 def update_maintenance(
     maintenance_id: int,
@@ -1049,13 +1198,22 @@ def update_maintenance(
     _: dict = Depends(require_committee),
 ):
     paid_date = u.paid_date
+    txn_id = u.transaction_id
     if u.status == "Paid" and not (paid_date or "").strip():
         paid_date = _today_iso()
+    elif u.status == "Pending":
+        paid_date = None
+        txn_id = None
 
     with db_session() as conn:
         cur = conn.execute(
-            "UPDATE maintenance SET status=?, paid_date=?, transaction_id=? WHERE id=?",
-            (u.status, paid_date, u.transaction_id, maintenance_id),
+            """
+            UPDATE maintenance
+            SET status = ?, paid_date = ?, transaction_id = ?,
+                payment_note = CASE WHEN ? = 'Pending' THEN NULL ELSE payment_note END
+            WHERE id = ?
+            """,
+            (u.status, paid_date, txn_id, u.status, maintenance_id),
         )
         conn.commit()
         if cur.rowcount == 0:
@@ -1074,6 +1232,162 @@ def delete_maintenance(
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Maintenance record not found")
     return {"response": "deleted"}
+
+
+# ── Society Settings ───────────────────────────────────────────────────────────
+
+
+@app.get("/settings")
+def get_settings(_: dict = Depends(get_current_user)):
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT society_name, upi_id, bank_name, account_number, ifsc_code, default_monthly_fee
+            FROM society_settings
+            WHERE id = 1
+            """
+        ).fetchone()
+    return dict(row)
+
+
+@app.put("/settings")
+def update_settings(
+    u: SocietySettingsUpdate,
+    _: dict = Depends(require_committee),
+):
+    updates = []
+    params = []
+    for col, val in [
+        ("society_name", u.society_name),
+        ("upi_id", u.upi_id),
+        ("bank_name", u.bank_name),
+        ("account_number", u.account_number),
+        ("ifsc_code", u.ifsc_code),
+    ]:
+        if val is not None:
+            updates.append(f"{col} = ?")
+            params.append(val.strip())
+    if u.default_monthly_fee is not None:
+        updates.append("default_monthly_fee = ?")
+        params.append(u.default_monthly_fee)
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No settings fields provided")
+
+    with db_session() as conn:
+        conn.execute(
+            f"UPDATE society_settings SET {', '.join(updates)} WHERE id = 1",
+            params,
+        )
+        conn.commit()
+        row = conn.execute(
+            """
+            SELECT society_name, upi_id, bank_name, account_number, ifsc_code, default_monthly_fee
+            FROM society_settings
+            WHERE id = 1
+            """
+        ).fetchone()
+    return dict(row)
+
+
+# ── Expenses & Financial Summary ───────────────────────────────────────────────
+
+
+@app.get("/expenses")
+def get_expenses(
+    category: Optional[str] = None,
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _: dict = Depends(require_committee),
+):
+    with db_session() as conn:
+        where = "WHERE category = ?" if category else ""
+        base_params: list = [category] if category else []
+        sql = f"SELECT * FROM expenses {where} ORDER BY date DESC, id DESC"
+        if limit is not None:
+            rows = conn.execute(f"{sql} LIMIT ? OFFSET ?", [*base_params, limit, offset]).fetchall()
+        else:
+            rows = conn.execute(f"{sql} LIMIT -1 OFFSET ?", [*base_params, offset]).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/expenses")
+def add_expense(
+    e: ExpenseCreate,
+    user: dict = Depends(require_committee),
+):
+    expense_date = (e.date or "").strip() or _today_iso()
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO expenses (title, category, amount, date, paid_to, notes, recorded_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                e.title.strip(),
+                e.category.strip() or "Other",
+                e.amount,
+                expense_date,
+                e.paid_to.strip(),
+                e.notes.strip(),
+                user["familyname"],
+            ),
+        )
+        conn.commit()
+    return {"response": "expense recorded"}
+
+
+@app.delete("/expenses/{expense_id}")
+def delete_expense(
+    expense_id: int,
+    _: dict = Depends(require_committee),
+):
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Expense not found")
+    return {"response": "deleted"}
+
+
+@app.get("/finance/summary")
+def get_finance_summary(_: dict = Depends(require_committee)):
+    with db_session() as conn:
+        m_row = conn.execute(
+            """
+            SELECT
+                COALESCE(SUM(amount), 0) AS total_billed,
+                COALESCE(SUM(CASE WHEN status = 'Paid' THEN amount ELSE 0 END), 0) AS total_collected,
+                COALESCE(SUM(CASE WHEN status != 'Paid' THEN amount ELSE 0 END), 0) AS total_pending,
+                COALESCE(SUM(CASE WHEN status = 'Verifying' THEN 1 ELSE 0 END), 0) AS verifying_count
+            FROM maintenance
+            """
+        ).fetchone()
+        total_expenses = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM expenses"
+        ).fetchone()[0]
+        cats = conn.execute(
+            """
+            SELECT category, COALESCE(SUM(amount), 0) AS total
+            FROM expenses
+            GROUP BY category
+            ORDER BY total DESC
+            """
+        ).fetchall()
+
+    collected = float(m_row["total_collected"])
+    expenses = float(total_expenses)
+    return {
+        "total_billed": float(m_row["total_billed"]),
+        "total_collected": collected,
+        "total_pending": float(m_row["total_pending"]),
+        "verifying_count": int(m_row["verifying_count"]),
+        "total_expenses": expenses,
+        "net_balance": collected - expenses,
+        "expenses_by_category": [
+            {"category": c["category"], "total": float(c["total"])} for c in cats
+        ],
+    }
 
 
 # ── Stats (committee dashboard) ────────────────────────────────────────────────

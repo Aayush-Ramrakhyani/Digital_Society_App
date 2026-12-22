@@ -1,13 +1,16 @@
 /*
  * committee_maintenance_tab.dart
  *
- * Committee fee ledger featuring a 3D collection progress gauge, tabular
- * collected vs pending totals, 3D flippable paid receipt cards, optional
- * transaction ID capture when marking paid, and single-unit or batch
- * ("All Families") bill generation.
+ * Committee Finance & Maintenance center featuring two views:
+ *   1. Dues Ledger: collection gauge, pending/verifying/paid filters,
+ *      Approve/Reject actions for resident-submitted UTRs, 3D flippable paid
+ *      receipts, atomic bulk billing, CSV ledger export, and Society Settings.
+ *   2. Expenses & Balance: net cash balance card, category spend breakdown,
+ *      and Society Expense CRUD.
  */
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'api_service.dart';
 import 'models.dart';
 import 'theme.dart';
@@ -25,10 +28,15 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
   final _searchCtrl = TextEditingController();
   List<Maintenance> _records = [];
   List<Maintenance> _filtered = [];
+  List<SocietyExpense> _expenses = [];
+  FinanceSummary? _summary;
+  SocietySettings _settings = const SocietySettings();
+
   bool _loading = true;
   String? _error;
   String _search = '';
   String _statusFilter = 'All';
+  int _section = 0; // 0 = Dues Ledger, 1 = Expenses & Balance
 
   static const _months = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -53,10 +61,18 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
       _error = null;
     });
     try {
-      final data = await ApiService.getMaintenance();
+      final results = await Future.wait([
+        ApiService.getMaintenance(),
+        ApiService.getExpenses(),
+        ApiService.getFinanceSummary(),
+        ApiService.getSettings().catchError((_) => const SocietySettings()),
+      ]);
       if (mounted) {
         setState(() {
-          _records = data;
+          _records = results[0] as List<Maintenance>;
+          _expenses = results[1] as List<SocietyExpense>;
+          _summary = results[2] as FinanceSummary;
+          _settings = results[3] as SocietySettings;
           _applyFilter();
           _loading = false;
         });
@@ -83,11 +99,11 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
   }
 
   Future<void> _markPaid(Maintenance m) async {
-    final txnCtrl = TextEditingController();
+    final txnCtrl = TextEditingController(text: m.transactionId ?? '');
     final confirm = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Mark as Paid'),
+        title: Text(m.status == 'Verifying' ? 'Approve Payment' : 'Mark as Paid'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -95,6 +111,13 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
             Text(
               'Confirm payment of ₹${m.amount.toStringAsFixed(0)} for ${m.houseno} (${m.month} ${m.year})?',
             ),
+            if (m.paymentNote != null && m.paymentNote!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Resident note: ${m.paymentNote}',
+                style: TextStyle(fontSize: 12, color: context.griha.info),
+              ),
+            ],
             const SizedBox(height: 14),
             TextField(
               controller: txnCtrl,
@@ -113,7 +136,7 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Confirm'),
+            child: const Text('Approve & Mark Paid'),
           ),
         ],
       ),
@@ -151,6 +174,128 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
     }
   }
 
+  Future<void> _rejectVerifying(Maintenance m) async {
+    try {
+      await ApiService.updateMaintenance(m.id!, {'status': 'Pending'});
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Returned ${m.houseno} bill back to Pending'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed: $e'),
+            backgroundColor: context.griha.danger,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _exportCsv() async {
+    try {
+      final csv = await ApiService.exportMaintenanceCsv();
+      if (!mounted) return;
+      final g = context.griha;
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.72,
+          ),
+          decoration: BoxDecoration(
+            color: g.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            border: Border.all(color: g.surfaceBorder),
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: g.divider,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Text('CSV Ledger Export',
+                      style: AppTheme.display(context, size: 18)),
+                  const Spacer(),
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: csv));
+                      Navigator.pop(context);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('CSV copied to clipboard!')),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 16),
+                    label: const Text('Copy CSV'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: g.background,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: g.surfaceBorder),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      csv,
+                      style: AppTheme.tabular(
+                        TextStyle(fontSize: 11.5, color: g.textPrimary),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Export failed: ${ApiService.friendlyError(e)}'),
+            backgroundColor: context.griha.danger,
+          ),
+        );
+      }
+    }
+  }
+
+  void _openSettingsSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _SocietySettingsSheet(
+        initial: _settings,
+        onSaved: _load,
+      ),
+    );
+  }
+
   void _showAddSheet() {
     showModalBottomSheet(
       context: context,
@@ -158,8 +303,18 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
       backgroundColor: Colors.transparent,
       builder: (_) => _AddMaintenanceSheet(
         months: _months,
+        defaultFee: _settings.defaultMonthlyFee,
         onAdded: _load,
       ),
+    );
+  }
+
+  void _showAddExpenseSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _AddExpenseSheet(onAdded: _load),
     );
   }
 
@@ -199,144 +354,471 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
     }
   }
 
+  Future<void> _deleteExpense(SocietyExpense exp) async {
+    if (exp.id == null) return;
+    final g = context.griha;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Delete Expense'),
+        content: Text(
+          'Remove "${exp.title}" (₹${exp.amount.toStringAsFixed(0)})?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: g.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await ApiService.deleteExpense(exp.id!);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed: $e'), backgroundColor: g.danger),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.griha;
-    final pendingList = _records.where((m) => m.status != 'Paid').toList();
+    final pendingList =
+        _records.where((m) => m.status == 'Pending').toList();
+    final verifyingList =
+        _records.where((m) => m.status == 'Verifying').toList();
     final paidList = _records.where((m) => m.status == 'Paid').toList();
     final collectedAmt = paidList.fold<double>(0, (s, m) => s + m.amount);
-    final pendingAmt = pendingList.fold<double>(0, (s, m) => s + m.amount);
-    final ratio =
-        _records.isEmpty ? 1.0 : paidList.length / _records.length;
+    final pendingAmt = _records
+        .where((m) => m.status != 'Paid')
+        .fold<double>(0, (s, m) => s + m.amount);
+    final ratio = _records.isEmpty ? 1.0 : paidList.length / _records.length;
 
     return Scaffold(
       backgroundColor: g.background,
       body: Column(
         children: [
-          GrihaSearchHeader(
-            controller: _searchCtrl,
-            hintText: 'Search by house or family...',
-            onChanged: (q) => setState(() {
-              _search = q;
-              _applyFilter();
-            }),
-            topContent: Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: g.background,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: g.surfaceBorder),
-              ),
-              child: Row(
-                children: [
-                  Radial3DGauge(
-                    progress: ratio,
-                    centerValue: '${(ratio * 100).round()}%',
-                    centerLabel: 'Paid',
-                    color: g.success,
-                    size: 68,
+          // Top segment toggle + settings / export actions
+          Container(
+            color: g.surface,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 0,
+                        label: Text('Dues Ledger', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.receipt_long_rounded, size: 16),
+                      ),
+                      ButtonSegment(
+                        value: 1,
+                        label: Text('Expenses', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.analytics_rounded, size: 16),
+                      ),
+                    ],
+                    selected: {_section},
+                    onSelectionChanged: (s) =>
+                        setState(() => _section = s.first),
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Collected: ₹${collectedAmt.toStringAsFixed(0)}',
-                          style: AppTheme.tabular(
-                            TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13.5,
-                              color: g.success,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          'Pending: ₹${pendingAmt.toStringAsFixed(0)}',
-                          style: AppTheme.tabular(
-                            TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 12.5,
-                              color: g.danger,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          children: [
-                            _SummaryPill(
-                              label: 'Pending',
-                              count: pendingList.length,
-                              color: g.danger,
-                              bg: g.dangerBg,
-                              onTap: () => setState(() {
-                                _statusFilter = 'Pending';
-                                _applyFilter();
-                              }),
-                            ),
-                            _SummaryPill(
-                              label: 'Paid',
-                              count: paidList.length,
-                              color: g.success,
-                              bg: g.successBg,
-                              onTap: () => setState(() {
-                                _statusFilter = 'Paid';
-                                _applyFilter();
-                              }),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: 'Export CSV Ledger',
+                  icon: Icon(Icons.download_rounded, color: g.primary),
+                  onPressed: _exportCsv,
+                ),
+                IconButton(
+                  tooltip: 'Society Payment Settings',
+                  icon: Icon(Icons.tune_rounded, color: g.primary),
+                  onPressed: _openSettingsSheet,
+                ),
+              ],
             ),
-            filters: const ['All', 'Pending', 'Paid'],
-            selectedFilter: _statusFilter,
-            onFilterSelected: (s) => setState(() {
-              _statusFilter = s;
-              _applyFilter();
-            }),
           ),
-          Expanded(
-            child: _loading
-                ? const GrihaShimmerList(itemCount: 4, cardHeight: 96)
-                : RefreshIndicator(
-                    onRefresh: _load,
-                    child: _error != null
-                        ? GrihaErrorState(message: _error!, onRetry: _load)
-                        : _filtered.isEmpty
-                        ? const GrihaEmptyState(
-                            icon: Icons.account_balance_wallet_outlined,
-                            title: 'No maintenance records',
-                            subtitle:
-                                'Tap Add Record below to bill a unit or all families.',
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(0, 8, 0, 112),
-                            itemCount: _filtered.length,
-                            itemBuilder: (_, i) {
-                              final m = _filtered[i];
-                              return Entrance3D(
-                                index: i,
-                                child: _CommitteeFeeCard(
-                                  m: m,
-                                  onMarkPaid: () => _markPaid(m),
-                                  onDelete: () => _deleteRecord(m),
-                                ),
-                              );
-                            },
+
+          if (_section == 0) ...[
+            GrihaSearchHeader(
+              controller: _searchCtrl,
+              hintText: 'Search by house or family...',
+              onChanged: (q) => setState(() {
+                _search = q;
+                _applyFilter();
+              }),
+              topContent: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: g.background,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: g.surfaceBorder),
+                ),
+                child: Row(
+                  children: [
+                    Radial3DGauge(
+                      progress: ratio,
+                      centerValue: '${(ratio * 100).round()}%',
+                      centerLabel: 'Paid',
+                      color: g.success,
+                      size: 68,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Collected: ₹${collectedAmt.toStringAsFixed(0)}',
+                            style: AppTheme.tabular(
+                              TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                                color: g.success,
+                              ),
+                            ),
                           ),
-                  ),
-          ),
+                          Text(
+                            'Unpaid: ₹${pendingAmt.toStringAsFixed(0)}',
+                            style: AppTheme.tabular(
+                              TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12.5,
+                                color: g.danger,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              _SummaryPill(
+                                label: 'Pending',
+                                count: pendingList.length,
+                                color: g.danger,
+                                bg: g.dangerBg,
+                                onTap: () => setState(() {
+                                  _statusFilter = 'Pending';
+                                  _applyFilter();
+                                }),
+                              ),
+                              if (verifyingList.isNotEmpty)
+                                _SummaryPill(
+                                  label: 'Verify',
+                                  count: verifyingList.length,
+                                  color: g.warningFg,
+                                  bg: g.warningBg,
+                                  onTap: () => setState(() {
+                                    _statusFilter = 'Verifying';
+                                    _applyFilter();
+                                  }),
+                                ),
+                              _SummaryPill(
+                                label: 'Paid',
+                                count: paidList.length,
+                                color: g.success,
+                                bg: g.successBg,
+                                onTap: () => setState(() {
+                                  _statusFilter = 'Paid';
+                                  _applyFilter();
+                                }),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              filters: const ['All', 'Pending', 'Verifying', 'Paid'],
+              selectedFilter: _statusFilter,
+              onFilterSelected: (s) => setState(() {
+                _statusFilter = s;
+                _applyFilter();
+              }),
+            ),
+            Expanded(
+              child: _loading
+                  ? const GrihaShimmerList(itemCount: 4, cardHeight: 96)
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: _error != null
+                          ? GrihaErrorState(message: _error!, onRetry: _load)
+                          : _filtered.isEmpty
+                              ? const GrihaEmptyState(
+                                  icon: Icons.account_balance_wallet_outlined,
+                                  title: 'No maintenance records',
+                                  subtitle:
+                                      'Tap Add Record below to bill a unit or all families.',
+                                )
+                              : ListView.builder(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(0, 8, 0, 112),
+                                  itemCount: _filtered.length,
+                                  itemBuilder: (_, i) {
+                                    final m = _filtered[i];
+                                    return Entrance3D(
+                                      index: i,
+                                      child: _CommitteeFeeCard(
+                                        m: m,
+                                        onMarkPaid: () => _markPaid(m),
+                                        onReject: () => _rejectVerifying(m),
+                                        onDelete: () => _deleteRecord(m),
+                                      ),
+                                    );
+                                  },
+                                ),
+                    ),
+            ),
+          ] else ...[
+            Expanded(
+              child: _loading
+                  ? const GrihaShimmerList(itemCount: 4, cardHeight: 96)
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: _error != null
+                          ? GrihaErrorState(message: _error!, onRetry: _load)
+                          : _buildExpensesTab(),
+                    ),
+            ),
+          ],
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showAddSheet,
+        onPressed: _section == 0 ? _showAddSheet : _showAddExpenseSheet,
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Add Record'),
+        label: Text(_section == 0 ? 'Add Record' : 'Add Expense'),
+      ),
+    );
+  }
+
+  Widget _buildExpensesTab() {
+    final g = context.griha;
+    final sum = _summary ??
+        const FinanceSummary(
+          totalBilled: 0,
+          totalCollected: 0,
+          totalPending: 0,
+          verifyingCount: 0,
+          totalExpenses: 0,
+          netBalance: 0,
+          expensesByCategory: [],
+        );
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 112),
+      children: [
+        Tilt3DCard(
+          maxTilt: 0.10,
+          child: Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: g.committeeCardColors,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [
+                BoxShadow(
+                  color: g.primary.withValues(alpha: 0.28),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'NET SOCIETY BALANCE',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.75),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1.0,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '₹ ${sum.netBalance.toStringAsFixed(0)}',
+                  style: AppTheme.tabular(
+                    AppTheme.display(context, size: 30, color: Colors.white),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _FinanceStatChip(
+                        label: 'Collected',
+                        amount: sum.totalCollected,
+                        color: const Color(0xFF4ADE80),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _FinanceStatChip(
+                        label: 'Expenses',
+                        amount: sum.totalExpenses,
+                        color: const Color(0xFFFBBF24),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (sum.expensesByCategory.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text('Spend by Category', style: AppTheme.display(context, size: 15)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: sum.expensesByCategory
+                .map(
+                  (c) => GrihaStatusBadge(
+                    label: '${c.category}: ₹${c.total.toStringAsFixed(0)}',
+                    color: g.primary,
+                    background: g.primary.withValues(alpha: 0.1),
+                  ),
+                )
+                .toList(),
+          ),
+        ],
+        const SizedBox(height: 18),
+        Text('Recorded Expenses', style: AppTheme.display(context, size: 16)),
+        const SizedBox(height: 10),
+        if (_expenses.isEmpty)
+          const SizedBox(
+            height: 220,
+            child: GrihaEmptyState(
+              icon: Icons.receipt_outlined,
+              title: 'No expenses recorded yet',
+              subtitle: 'Tap Add Expense below to log society expenditures.',
+            ),
+          )
+        else
+          ...List.generate(_expenses.length, (i) {
+            final exp = _expenses[i];
+            return Entrance3D(
+              index: i,
+              child: Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: g.warningBg,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(Icons.payments_rounded,
+                            color: g.warningFg, size: 20),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              exp.title,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14,
+                                color: g.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              '${exp.category} · ${exp.date}${exp.paidTo.isNotEmpty ? ' · ${exp.paidTo}' : ''}',
+                              style: TextStyle(
+                                  fontSize: 11.5, color: g.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        '-₹${exp.amount.toStringAsFixed(0)}',
+                        style: AppTheme.tabular(
+                          TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: g.danger,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete expense',
+                        icon: Icon(Icons.delete_outline_rounded,
+                            size: 18, color: g.danger),
+                        onPressed: () => _deleteExpense(exp),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+}
+
+class _FinanceStatChip extends StatelessWidget {
+  final String label;
+  final double amount;
+  final Color color;
+
+  const _FinanceStatChip({
+    required this.label,
+    required this.amount,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.white.withValues(alpha: 0.8),
+            ),
+          ),
+          Text(
+            '₹ ${amount.toStringAsFixed(0)}',
+            style: AppTheme.tabular(
+              TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -345,11 +827,13 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
 class _CommitteeFeeCard extends StatelessWidget {
   final Maintenance m;
   final VoidCallback onMarkPaid;
+  final VoidCallback onReject;
   final VoidCallback onDelete;
 
   const _CommitteeFeeCard({
     required this.m,
     required this.onMarkPaid,
+    required this.onReject,
     required this.onDelete,
   });
 
@@ -357,6 +841,18 @@ class _CommitteeFeeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.griha;
     final isPaid = m.status == 'Paid';
+    final isVerifying = m.status == 'Verifying';
+
+    final statusColor = isPaid
+        ? g.success
+        : isVerifying
+            ? g.warningFg
+            : g.danger;
+    final statusBg = isPaid
+        ? g.successBg
+        : isVerifying
+            ? g.warningBg
+            : g.dangerBg;
 
     final front = Card(
       child: Padding(
@@ -366,12 +862,16 @@ class _CommitteeFeeCard extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: isPaid ? g.successBg : g.dangerBg,
+                color: statusBg,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(
-                isPaid ? Icons.verified_rounded : Icons.pending_rounded,
-                color: isPaid ? g.success : g.danger,
+                isPaid
+                    ? Icons.verified_rounded
+                    : isVerifying
+                        ? Icons.hourglass_top_rounded
+                        : Icons.pending_rounded,
+                color: statusColor,
                 size: 22,
               ),
             ),
@@ -394,7 +894,16 @@ class _CommitteeFeeCard extends StatelessWidget {
                       TextStyle(fontSize: 12.5, color: g.textSecondary),
                     ),
                   ),
-                  if (isPaid && m.paidDate != null)
+                  if (isVerifying && m.transactionId != null)
+                    Text(
+                      'UTR: ${m.transactionId}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: g.warningFg,
+                      ),
+                    )
+                  else if (isPaid && m.paidDate != null)
                     Text(
                       'Paid on ${m.paidDate} · Tap to flip',
                       style: TextStyle(fontSize: 11, color: g.success),
@@ -402,7 +911,25 @@ class _CommitteeFeeCard extends StatelessWidget {
                 ],
               ),
             ),
-            if (!isPaid) ...[
+            if (isVerifying) ...[
+              IconButton(
+                tooltip: 'Reject proof',
+                icon: Icon(Icons.close_rounded, size: 19, color: g.danger),
+                visualDensity: VisualDensity.compact,
+                onPressed: onReject,
+              ),
+              ElevatedButton(
+                onPressed: onMarkPaid,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: g.success,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                  minimumSize: Size.zero,
+                ),
+                child: const Text('Verify', style: TextStyle(fontSize: 11.5)),
+              ),
+            ] else if (!isPaid) ...[
               IconButton(
                 tooltip: 'Delete bill',
                 icon: Icon(Icons.delete_outline_rounded,
@@ -533,10 +1060,12 @@ class _SummaryPill extends StatelessWidget {
 
 class _AddMaintenanceSheet extends StatefulWidget {
   final List<String> months;
+  final double defaultFee;
   final VoidCallback onAdded;
 
   const _AddMaintenanceSheet({
     required this.months,
+    required this.defaultFee,
     required this.onAdded,
   });
 
@@ -546,7 +1075,7 @@ class _AddMaintenanceSheet extends StatefulWidget {
 
 class _AddMaintenanceSheetState extends State<_AddMaintenanceSheet> {
   final _houseCtrl = TextEditingController();
-  final _amountCtrl = TextEditingController(text: '1500');
+  late final TextEditingController _amountCtrl;
   late String _month;
   late String _year;
   bool _saving = false;
@@ -556,6 +1085,8 @@ class _AddMaintenanceSheetState extends State<_AddMaintenanceSheet> {
   @override
   void initState() {
     super.initState();
+    _amountCtrl =
+        TextEditingController(text: widget.defaultFee.toStringAsFixed(0));
     _month = widget.months[DateTime.now().month - 1];
     _year = DateTime.now().year.toString();
     _loadMembers();
@@ -808,6 +1339,388 @@ class _AddMaintenanceSheetState extends State<_AddMaintenanceSheet> {
                   ),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SocietySettingsSheet extends StatefulWidget {
+  final SocietySettings initial;
+  final VoidCallback onSaved;
+
+  const _SocietySettingsSheet({
+    required this.initial,
+    required this.onSaved,
+  });
+
+  @override
+  State<_SocietySettingsSheet> createState() => _SocietySettingsSheetState();
+}
+
+class _SocietySettingsSheetState extends State<_SocietySettingsSheet> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _upiCtrl;
+  late final TextEditingController _bankCtrl;
+  late final TextEditingController _acctCtrl;
+  late final TextEditingController _ifscCtrl;
+  late final TextEditingController _feeCtrl;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.initial.societyName);
+    _upiCtrl = TextEditingController(text: widget.initial.upiId);
+    _bankCtrl = TextEditingController(text: widget.initial.bankName);
+    _acctCtrl = TextEditingController(text: widget.initial.accountNumber);
+    _ifscCtrl = TextEditingController(text: widget.initial.ifscCode);
+    _feeCtrl = TextEditingController(
+      text: widget.initial.defaultMonthlyFee.toStringAsFixed(0),
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _upiCtrl.dispose();
+    _bankCtrl.dispose();
+    _acctCtrl.dispose();
+    _ifscCtrl.dispose();
+    _feeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final fee = double.tryParse(_feeCtrl.text.trim());
+    if (_nameCtrl.text.trim().isEmpty ||
+        _upiCtrl.text.trim().isEmpty ||
+        fee == null ||
+        fee <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Society name, UPI ID, and positive fee are required'),
+        ),
+      );
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await ApiService.updateSettings({
+        'society_name': _nameCtrl.text.trim(),
+        'upi_id': _upiCtrl.text.trim(),
+        'bank_name': _bankCtrl.text.trim(),
+        'account_number': _acctCtrl.text.trim(),
+        'ifsc_code': _ifscCtrl.text.trim().toUpperCase(),
+        'default_monthly_fee': fee,
+      });
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.onSaved();
+      show3DSuccessDialog(
+        context,
+        title: 'Settings Saved',
+        subtitle: 'Updated society UPI and billing configuration.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed: $e'),
+          backgroundColor: context.griha.danger,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return Container(
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        border: Border.all(color: g.surfaceBorder),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        14,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: g.divider,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Society Payment Settings',
+                style: AppTheme.display(context, size: 19)),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _nameCtrl,
+              decoration: InputDecoration(
+                labelText: 'Society Name',
+                prefixIcon: Icon(Icons.apartment_rounded, color: g.primary),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _upiCtrl,
+              decoration: InputDecoration(
+                labelText: 'Society UPI ID',
+                prefixIcon: Icon(Icons.qr_code_rounded, color: g.primary),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _feeCtrl,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: 'Default Monthly Maintenance (₹)',
+                prefixIcon:
+                    Icon(Icons.currency_rupee_rounded, color: g.primary),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _bankCtrl,
+              decoration: InputDecoration(
+                labelText: 'Bank Name (optional)',
+                prefixIcon:
+                    Icon(Icons.account_balance_rounded, color: g.primary),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _acctCtrl,
+                    decoration: const InputDecoration(labelText: 'Account No'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _ifscCtrl,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(labelText: 'IFSC Code'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _saving ? null : _save,
+                child: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Text('Save Settings'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AddExpenseSheet extends StatefulWidget {
+  final VoidCallback onAdded;
+  const _AddExpenseSheet({required this.onAdded});
+
+  @override
+  State<_AddExpenseSheet> createState() => _AddExpenseSheetState();
+}
+
+class _AddExpenseSheetState extends State<_AddExpenseSheet> {
+  final _titleCtrl = TextEditingController();
+  final _amountCtrl = TextEditingController();
+  final _paidToCtrl = TextEditingController();
+  String _category = 'Security';
+  bool _saving = false;
+
+  static const _categories = [
+    'Security',
+    'Utilities',
+    'Repairs',
+    'Cleaning',
+    'AMC',
+    'Events',
+    'Other',
+  ];
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _amountCtrl.dispose();
+    _paidToCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final amount = double.tryParse(_amountCtrl.text.trim());
+    if (_titleCtrl.text.trim().isEmpty || amount == null || amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Title and positive amount are required')),
+      );
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await ApiService.addExpense({
+        'title': _titleCtrl.text.trim(),
+        'category': _category,
+        'amount': amount,
+        'paid_to': _paidToCtrl.text.trim(),
+      });
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.onAdded();
+      show3DSuccessDialog(
+        context,
+        title: 'Expense Logged',
+        subtitle:
+            'Recorded ₹${amount.toStringAsFixed(0)} under $_category.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed: $e'),
+          backgroundColor: context.griha.danger,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return Container(
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        border: Border.all(color: g.surfaceBorder),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        14,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: g.divider,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Log Society Expense',
+                style: AppTheme.display(context, size: 19)),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _titleCtrl,
+              decoration: InputDecoration(
+                labelText: 'Expense Title',
+                hintText: 'e.g. Watchman monthly salary',
+                prefixIcon: Icon(Icons.description_rounded, color: g.primary),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'Category',
+                      isDense: true,
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _category,
+                        isDense: true,
+                        items: _categories
+                            .map((c) => DropdownMenuItem(
+                                  value: c,
+                                  child: Text(c,
+                                      style: const TextStyle(fontSize: 13)),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setState(() => _category = v!),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _amountCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Amount (₹)',
+                      prefixIcon:
+                          Icon(Icons.currency_rupee_rounded, color: g.primary),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _paidToCtrl,
+              decoration: InputDecoration(
+                labelText: 'Paid To / Vendor (optional)',
+                prefixIcon: Icon(Icons.storefront_rounded, color: g.primary),
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _saving ? null : _save,
+                child: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Text('Save Expense'),
+              ),
             ),
           ],
         ),

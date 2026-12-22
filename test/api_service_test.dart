@@ -124,4 +124,69 @@ void main() {
       ),
     );
   });
+
+  test('settings, payment proof submission, finance summary and csv export work',
+      () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/settings' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'society_name': 'Shanti Residency',
+              'upi_id': 'shanti@okaxis',
+              'bank_name': 'SBI',
+              'account_number': '998877',
+              'ifsc_code': 'SBIN0001',
+              'default_monthly_fee': 2200,
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/maintenance/5/submit-payment' &&
+            req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['transaction_id'], 'UTR123456');
+          return http.Response(
+            jsonEncode({'response': 'payment submitted for verification'}),
+            200,
+          );
+        }
+        if (req.url.path == '/finance/summary' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'total_billed': 5000,
+              'total_collected': 3000,
+              'total_pending': 2000,
+              'verifying_count': 1,
+              'total_expenses': 1200,
+              'net_balance': 1800,
+              'expenses_by_category': [
+                {'category': 'Security', 'total': 1200},
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/maintenance/export.csv' && req.method == 'GET') {
+          return http.Response('ID,HouseNo,Amount\n1,A101,1500.00\n', 200);
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final settings = await ApiService.getSettings();
+    expect(settings.societyName, 'Shanti Residency');
+    expect(settings.upiId, 'shanti@okaxis');
+    expect(settings.defaultMonthlyFee, 2200);
+
+    await ApiService.submitMaintenancePayment(5, 'UTR123456', note: 'GPay');
+
+    final summary = await ApiService.getFinanceSummary();
+    expect(summary.netBalance, 1800);
+    expect(summary.verifyingCount, 1);
+    expect(summary.expensesByCategory.first.category, 'Security');
+
+    final csv = await ApiService.exportMaintenanceCsv();
+    expect(csv, contains('A101'));
+  });
 }

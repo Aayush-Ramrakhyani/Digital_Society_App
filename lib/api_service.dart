@@ -419,6 +419,56 @@ class ApiService {
   static Future<void> deleteMaintenance(int id) =>
       _delete('/maintenance/$id');
 
+  static Future<void> submitMaintenancePayment(
+    int id,
+    String transactionId, {
+    String? note,
+  }) =>
+      _post('/maintenance/$id/submit-payment', {
+        'transaction_id': transactionId.trim(),
+        'payment_note': note?.trim(),
+      });
+
+  static Future<String> exportMaintenanceCsv() async {
+    final res = await _send(
+      () => _client.get(
+        Uri.parse('$_baseUrl/maintenance/export.csv'),
+        headers: _headers(),
+      ),
+    );
+    if (res.statusCode == 200) return res.body;
+    throw ApiException(
+      _extractError(res, 'Export failed (${res.statusCode})'),
+      statusCode: res.statusCode,
+      isUnauthorized: res.statusCode == 401,
+    );
+  }
+
+  // ── Settings & Finance ─────────────────────────────────────────────────────
+
+  static Future<SocietySettings> getSettings() => _get(
+        '/settings',
+        (d) => SocietySettings.fromJson(d as Map<String, dynamic>),
+      );
+
+  static Future<SocietySettings> updateSettings(Map<String, dynamic> data) =>
+      _put('/settings', data).then(SocietySettings.fromJson);
+
+  static Future<List<SocietyExpense>> getExpenses() => _get(
+        '/expenses',
+        (d) => (d as List).map((e) => SocietyExpense.fromJson(e)).toList(),
+      );
+
+  static Future<void> addExpense(Map<String, dynamic> data) =>
+      _post('/expenses', data);
+
+  static Future<void> deleteExpense(int id) => _delete('/expenses/$id');
+
+  static Future<FinanceSummary> getFinanceSummary() => _get(
+        '/finance/summary',
+        (d) => FinanceSummary.fromJson(d as Map<String, dynamic>),
+      );
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(
