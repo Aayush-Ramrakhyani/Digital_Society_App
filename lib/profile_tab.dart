@@ -1,10 +1,10 @@
 /*
  * profile_tab.dart
  *
- * Shows the resident's household info, registered family members, and
- * maintenance dues. Pending dues have a Pay button that opens a UPI
- * deep link; falls back to a bank-details bottom sheet if no UPI app
- * is installed. Family and maintenance data are loaded in parallel.
+ * Resident profile featuring an interactive 3D tilt-and-flip Resident Pass
+ * (with a deterministic Digital Gate-Pass QR matrix on the back), family
+ * member cards with tap-to-call actions via url_launcher, and a quick
+ * outstanding-dues shortcut to the Dues tab.
  */
 
 import 'package:flutter/material.dart';
@@ -12,10 +12,17 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api_service.dart';
 import 'models.dart';
 import 'theme.dart';
+import 'widgets/griha_widgets.dart';
 
 class ProfileTab extends StatefulWidget {
   final MemberCredential member;
-  const ProfileTab({super.key, required this.member});
+  final VoidCallback? onOpenDues;
+
+  const ProfileTab({
+    super.key,
+    required this.member,
+    this.onOpenDues,
+  });
 
   @override
   State<ProfileTab> createState() => _ProfileTabState();
@@ -24,398 +31,503 @@ class ProfileTab extends StatefulWidget {
 class _ProfileTabState extends State<ProfileTab> {
   List<FamilyMember> _family = [];
   List<Maintenance> _maintenance = [];
-  bool _loadingFamily = true;
-  bool _loadingMaint = true;
+  bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadFamily();
-    _loadMaintenance();
+    _loadAll();
   }
 
-  Future<void> _loadFamily() async {
+  Future<void> _loadAll() async {
+    setState(() => _loading = true);
     try {
-      final all = await ApiService.getAllDetails();
-      final mine =
-          all.where((m) => m.houseno == widget.member.houseno).toList();
+      final results = await Future.wait([
+        ApiService.getAllDetails(),
+        ApiService.getMemberMaintenance(widget.member.houseno),
+      ]);
+      final all = results[0] as List<MemberWithFamily>;
+      final mine = all.where((m) => m.houseno == widget.member.houseno).toList();
       if (mounted) {
         setState(() {
           _family = mine.isNotEmpty ? mine.first.family : [];
-          _loadingFamily = false;
+          _maintenance = results[1] as List<Maintenance>;
+          _loading = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _loadingFamily = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _loadMaintenance() async {
-    try {
-      final data =
-          await ApiService.getMemberMaintenance(widget.member.houseno);
-      if (mounted) setState(() { _maintenance = data; _loadingMaint = false; });
-    } catch (_) {
-      if (mounted) setState(() => _loadingMaint = false);
-    }
-  }
-
-  Future<void> _reload() async {
-    setState(() { _loadingFamily = true; _loadingMaint = true; });
-    await Future.wait([_loadFamily(), _loadMaintenance()]);
-  }
-
-  // Opens a registered UPI app via deep link; falls back to showing bank details
-  // if no UPI app handles the intent (e.g. on web or desktop).
-  // Replace societyupi@okaxis with the actual society UPI ID before deployment.
-  Future<void> _payUPI(Maintenance m) async {
-    const upiId = 'societyupi@okaxis';
-    final amount = m.amount.toStringAsFixed(0);
-    final note = Uri.encodeComponent('Maintenance ${m.month} ${m.year}');
-    final uri = Uri.parse(
-        'upi://pay?pa=$upiId&pn=Digital+Society&am=$amount&cu=INR&tn=$note');
-
+  Future<void> _callMember(String phone) async {
+    final cleaned = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleaned.isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: cleaned);
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
-    } else {
-      if (!mounted) return;
-      _showPaymentDetails(m);
     }
-  }
-
-  void _showPaymentDetails(Maintenance m) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (_) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 40, height: 4,
-            decoration: BoxDecoration(
-                color: Colors.grey[300], borderRadius: BorderRadius.circular(2)),
-          ),
-          const SizedBox(height: 20),
-          const Icon(Icons.account_balance_rounded, color: AppTheme.primary, size: 48),
-          const SizedBox(height: 12),
-          const Text('Society Bank Details',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textPrimary)),
-          const SizedBox(height: 16),
-          _InfoRow(label: 'Amount', value: '₹ ${m.amount.toStringAsFixed(0)}'),
-          _InfoRow(label: 'For', value: '${m.month} ${m.year}'),
-          const _InfoRow(label: 'UPI ID', value: 'societyupi@okaxis'),
-          const _InfoRow(label: 'Account Name', value: 'Griha Society'),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.warningLight, borderRadius: BorderRadius.circular(12)),
-            child: const Row(children: [
-              Icon(Icons.info_rounded, color: AppTheme.warning, size: 18),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                    'After paying, please inform the secretary with your transaction ID.',
-                    style: TextStyle(fontSize: 12, color: AppTheme.warning, height: 1.4)),
-              ),
-            ]),
-          ),
-          const SizedBox(height: 16),
-        ]),
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
+    final pendingCount =
+        _maintenance.where((m) => m.status != 'Paid').length;
+    final pendingAmt = _maintenance
+        .where((m) => m.status != 'Paid')
+        .fold<double>(0, (sum, m) => sum + m.amount);
+
     return RefreshIndicator(
-      onRefresh: _reload,
+      onRefresh: _loadAll,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
         children: [
-          // Profile hero card
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppTheme.primaryDark, AppTheme.primaryLight],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+          // 3D Tilt + Tap-to-Flip Resident Pass
+          Tilt3DCard(
+            maxTilt: 0.16,
+            borderRadius: BorderRadius.circular(24),
+            child: FlipCard3D(
+              front: _ResidentPassFront(
+                member: widget.member,
+                familyCount: _family.length,
               ),
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: AppTheme.primary.withValues(alpha: 0.3),
-                  blurRadius: 15,
-                  offset: const Offset(0, 6),
-                ),
-              ],
+              back: _ResidentPassBack(member: widget.member),
             ),
-            child: Row(children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Icon(Icons.home_rounded, color: Colors.white, size: 36),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(widget.member.familyname,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text('House No: ${widget.member.houseno}',
-                      style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.85),
-                          fontSize: 14)),
-                  const SizedBox(height: 2),
-                  Text('${_family.length} family member${_family.length == 1 ? '' : 's'}',
-                      style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.7),
-                          fontSize: 12)),
-                ]),
-              ),
-            ]),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 18),
 
-          // Family members section
-          const _SectionHeader(title: 'Family Members', icon: Icons.family_restroom_rounded),
+          // Quick Dues Summary Shortcut
+          if (widget.onOpenDues != null)
+            Entrance3D(
+              index: 0,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: widget.onOpenDues,
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: g.surface,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: pendingCount > 0
+                          ? g.danger.withValues(alpha: 0.35)
+                          : g.success.withValues(alpha: 0.35),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: g.cardShadow,
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: pendingCount > 0 ? g.dangerBg : g.successBg,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          Icons.account_balance_wallet_rounded,
+                          color: pendingCount > 0 ? g.danger : g.success,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              pendingCount > 0
+                                  ? 'Pending Maintenance: ₹${pendingAmt.toStringAsFixed(0)}'
+                                  : 'Maintenance Up to Date',
+                              style: AppTheme.tabular(
+                                TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                  color: g.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              pendingCount > 0
+                                  ? '$pendingCount due bill${pendingCount == 1 ? '' : 's'} · Tap to pay'
+                                  : 'Tap to inspect digital payment receipts',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: g.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, color: g.primary),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          const SizedBox(height: 22),
+          Row(
+            children: [
+              Icon(Icons.family_restroom_rounded, color: g.primary, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Family Members',
+                style: AppTheme.display(context, size: 17),
+              ),
+              const Spacer(),
+              Text(
+                '${_family.length} registered',
+                style: TextStyle(fontSize: 12, color: g.textSecondary),
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
-          if (_loadingFamily)
-            const Center(
-                child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
+
+          if (_loading)
+            const GrihaShimmerList(
+              itemCount: 3,
+              cardHeight: 82,
+              shrinkWrap: true,
+            )
           else if (_family.isEmpty)
-            const _EmptyCard(message: 'No family members added yet.')
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: g.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: g.surfaceBorder),
+              ),
+              child: Text(
+                'No family members registered yet. Contact the society committee to add members.',
+                style: TextStyle(color: g.textSecondary, fontSize: 13),
+              ),
+            )
           else
-            ..._family.map((f) => _FamilyCard(member: f)),
-
-          const SizedBox(height: 24),
-
-          // Maintenance section
-          const _SectionHeader(
-              title: 'Maintenance Dues',
-              icon: Icons.account_balance_wallet_rounded),
-          const SizedBox(height: 10),
-          if (_loadingMaint)
-            const Center(
-                child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
-          else if (_maintenance.isEmpty)
-            const _EmptyCard(message: 'No maintenance records yet. Contact the committee.')
-          else
-            ..._maintenance.map((m) => _MaintenanceCard(
-                  m: m,
-                  onPay: m.status == 'Pending' ? () => _payUPI(m) : null,
-                )),
-          const SizedBox(height: 20),
+            ...List.generate(
+              _family.length,
+              (i) => Entrance3D(
+                index: i + 1,
+                child: _FamilyCard(
+                  member: _family[i],
+                  onCall: _family[i].contactno.isNotEmpty
+                      ? () => _callMember(_family[i].contactno)
+                      : null,
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  const _SectionHeader({required this.title, required this.icon});
+class _ResidentPassFront extends StatelessWidget {
+  final MemberCredential member;
+  final int familyCount;
+
+  const _ResidentPassFront({
+    required this.member,
+    required this.familyCount,
+  });
 
   @override
-  Widget build(BuildContext context) => Row(children: [
-        Icon(icon, color: AppTheme.primary, size: 20),
-        const SizedBox(width: 8),
-        Text(title,
-            style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.textPrimary)),
-      ]);
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: g.memberCardColors,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+        boxShadow: [
+          BoxShadow(
+            color: g.primary.withValues(alpha: 0.34),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: g.accent,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Text(
+                  'RESIDENT PASS',
+                  style: TextStyle(
+                    color: Color(0xFF18083B),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Row(
+                children: [
+                  Icon(
+                    Icons.flip_to_back_rounded,
+                    size: 14,
+                    color: Colors.white.withValues(alpha: 0.8),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Tap to flip',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.8),
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: CustomPaint(
+                  painter: IsometricBuildingPainter(
+                    primaryColor: g.primaryDark,
+                    accentColor: g.accent,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      member.familyname,
+                      style: AppTheme.display(
+                        context,
+                        size: 22,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'House ${member.houseno} · $familyCount member${familyCount == 1 ? '' : 's'}',
+                      style: AppTheme.tabular(
+                        TextStyle(
+                          color: Colors.white.withValues(alpha: 0.84),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _EmptyCard extends StatelessWidget {
-  final String message;
-  const _EmptyCard({required this.message});
+class _ResidentPassBack extends StatelessWidget {
+  final MemberCredential member;
+  const _ResidentPassBack({required this.member});
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppTheme.divider),
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: g.committeeCardColors,
+          begin: Alignment.bottomLeft,
+          end: Alignment.topRight,
         ),
-        child: Text(message,
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
-      );
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+        boxShadow: [
+          BoxShadow(
+            color: g.primary.withValues(alpha: 0.34),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 88,
+            height: 88,
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: CustomPaint(
+              painter: GatePassQrPainter(
+                seedText: '${member.houseno}-${member.familyname}',
+                color: const Color(0xFF18083B),
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'DIGITAL GATE PASS',
+                  style: TextStyle(
+                    color: g.accent,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.9,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Unit ${member.houseno}',
+                  style: AppTheme.tabular(
+                    AppTheme.display(context, size: 20, color: Colors.white),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Verified resident pass for ${member.familyname}. Tap to flip back.',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.78),
+                    fontSize: 12,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _FamilyCard extends StatelessWidget {
   final FamilyMember member;
-  const _FamilyCard({required this.member});
+  final VoidCallback? onCall;
+
+  const _FamilyCard({required this.member, this.onCall});
 
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
+    final isFemale = member.gender.toLowerCase() == 'female';
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        color: g.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: g.surfaceBorder),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 8,
-              offset: const Offset(0, 2))
+            color: g.cardShadow,
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
         ],
       ),
-      child: Row(children: [
-        Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            color: AppTheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(
-            member.gender.toLowerCase() == 'female'
-                ? Icons.face_3_rounded
-                : Icons.face_rounded,
-            color: AppTheme.primary,
-            size: 26,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(member.name,
-                style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                    color: AppTheme.textPrimary)),
-            const SizedBox(height: 2),
-            Text('${member.age} yrs · ${member.gender}',
-                style: const TextStyle(
-                    fontSize: 12, color: AppTheme.textSecondary)),
-          ]),
-        ),
-        if (member.contactno.isNotEmpty)
-          Text(member.contactno,
-              style: const TextStyle(
-                  fontSize: 12, color: AppTheme.textSecondary)),
-      ]),
-    );
-  }
-}
-
-class _MaintenanceCard extends StatelessWidget {
-  final Maintenance m;
-  final VoidCallback? onPay;
-  const _MaintenanceCard({required this.m, this.onPay});
-
-  @override
-  Widget build(BuildContext context) {
-    final isPaid = m.status == 'Paid';
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-            color: isPaid ? AppTheme.successLight : AppTheme.dangerLight,
-            width: 1.5),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 8,
-              offset: const Offset(0, 2))
-        ],
-      ),
-      child: Row(children: [
-        Container(
-          padding: const EdgeInsets.all(9),
-          decoration: BoxDecoration(
-            color: isPaid ? AppTheme.successLight : AppTheme.dangerLight,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(
-            isPaid ? Icons.check_circle_rounded : Icons.pending_rounded,
-            color: isPaid ? AppTheme.success : AppTheme.danger,
-            size: 22,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${m.month} ${m.year}',
-                style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                    color: AppTheme.textPrimary)),
-            Text('₹ ${m.amount.toStringAsFixed(0)}',
-                style: const TextStyle(
-                    fontSize: 13, color: AppTheme.textSecondary)),
-          ]),
-        ),
-        if (!isPaid && onPay != null)
-          ElevatedButton.icon(
-            onPressed: onPay,
-            icon: const Icon(Icons.payment_rounded, size: 15),
-            label: const Text('Pay', style: TextStyle(fontSize: 12)),
-            style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                minimumSize: Size.zero),
-          )
-        else if (isPaid)
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                  color: AppTheme.successLight,
-                  borderRadius: BorderRadius.circular(20)),
-              child: const Text('PAID',
-                  style: TextStyle(
-                      color: AppTheme.success,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold)),
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: (isFemale ? g.accent : g.primary).withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(14),
             ),
-            if (m.paidDate != null)
-              Text(m.paidDate!,
-                  style: const TextStyle(
-                      fontSize: 10, color: AppTheme.textSecondary)),
-          ]),
-      ]),
+            child: Icon(
+              isFemale ? Icons.face_3_rounded : Icons.face_rounded,
+              color: isFemale ? g.accent : g.primary,
+              size: 26,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  member.name,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14.5,
+                    color: g.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${member.age} yrs · ${member.gender}',
+                  style: TextStyle(fontSize: 12, color: g.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          if (member.contactno.isNotEmpty)
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onCall,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: g.successBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.call_rounded, size: 14, color: g.success),
+                    const SizedBox(width: 5),
+                    Text(
+                      member.contactno,
+                      style: AppTheme.tabular(
+                        TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: g.success,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
-}
-
-class _InfoRow extends StatelessWidget {
-  final String label;
-  final String value;
-  const _InfoRow({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(children: [
-          Text(label,
-              style: const TextStyle(
-                  color: AppTheme.textSecondary, fontSize: 13)),
-          const Spacer(),
-          Text(value,
-              style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary,
-                  fontSize: 13)),
-        ]),
-      );
 }

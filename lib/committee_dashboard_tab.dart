@@ -1,26 +1,37 @@
 /*
  * committee_dashboard_tab.dart
  *
- * Overview dashboard for committee members. Fetches stats and recent notices
- * in parallel, then displays a 2×2 stat card grid (families, pending complaints,
- * notices, pending fees) and the 3 most recently issued notices.
- * Shows a time-based greeting (Morning / Afternoon / Evening).
+ * Interactive committee overview featuring a 3D tilt greeting hero, quick
+ * action pills, staggered 3D KPI tiles with count-up numbers and direct tab
+ * navigation, a 3D extruded complaint resolution gauge using totalComplaints,
+ * and clickable recent notices.
  */
 
 import 'package:flutter/material.dart';
 import 'api_service.dart';
 import 'models.dart';
 import 'theme.dart';
+import 'widgets/griha_widgets.dart';
 
 class CommitteeDashboardTab extends StatefulWidget {
   final MemberCredential member;
-  const CommitteeDashboardTab({super.key, required this.member});
+  final void Function(int tabIndex, {String? complaintFilter})? onNavigateTab;
+  final VoidCallback? onQuickAddNotice;
+  final VoidCallback? onQuickAddFamily;
+
+  const CommitteeDashboardTab({
+    super.key,
+    required this.member,
+    this.onNavigateTab,
+    this.onQuickAddNotice,
+    this.onQuickAddFamily,
+  });
 
   @override
-  State<CommitteeDashboardTab> createState() => _CommitteeDashboardTabState();
+  State<CommitteeDashboardTab> createState() => CommitteeDashboardTabState();
 }
 
-class _CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
+class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
   DashboardStats? _stats;
   List<Notice> _recentNotices = [];
   bool _loading = true;
@@ -28,20 +39,20 @@ class _CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
   @override
   void initState() {
     super.initState();
-    _load();
+    load();
   }
 
-  Future<void> _load() async {
+  Future<void> load() async {
     setState(() => _loading = true);
     try {
-      final results = await Future.wait([ // parallel fetch — stats and notices load simultaneously
+      final results = await Future.wait([
         ApiService.getStats(),
         ApiService.getNotices(),
       ]);
       if (mounted) {
         setState(() {
           _stats = results[0] as DashboardStats;
-          _recentNotices = (results[1] as List<Notice>).take(3).toList(); // only the 3 most recent notices shown on dashboard
+          _recentNotices = (results[1] as List<Notice>).take(3).toList();
           _loading = false;
         });
       }
@@ -59,83 +70,152 @@ class _CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
 
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: load,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
         children: [
-          // Greeting hero
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppTheme.primaryDark, AppTheme.primaryLight],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+          // 3D Tilt Greeting Hero
+          Tilt3DCard(
+            maxTilt: 0.10,
+            borderRadius: BorderRadius.circular(22),
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: g.committeeCardColors,
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: [
+                  BoxShadow(
+                    color: g.primary.withValues(alpha: 0.3),
+                    blurRadius: 18,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
               ),
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: AppTheme.primary.withValues(alpha: 0.3),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Good $_greeting!',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.82),
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          widget.member.familyname,
+                          style: AppTheme.display(
+                            context,
+                            size: 23,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: g.accent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            widget.member.role.toUpperCase(),
+                            style: const TextStyle(
+                              color: Color(0xFF18083B),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    width: 68,
+                    height: 68,
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.2),
+                      ),
+                    ),
+                    child: CustomPaint(
+                      painter: IsometricBuildingPainter(
+                        primaryColor: g.primaryDark,
+                        accentColor: g.accent,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Quick Action Strip
+          SizedBox(
+            height: 42,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                _QuickActionPill(
+                  icon: Icons.campaign_rounded,
+                  label: 'Post Notice',
+                  color: g.info,
+                  onTap: widget.onQuickAddNotice ??
+                      () => widget.onNavigateTab?.call(3),
+                ),
+                const SizedBox(width: 8),
+                _QuickActionPill(
+                  icon: Icons.person_add_rounded,
+                  label: 'Add Family',
+                  color: g.primary,
+                  onTap: widget.onQuickAddFamily ??
+                      () => widget.onNavigateTab?.call(1),
+                ),
+                const SizedBox(width: 8),
+                _QuickActionPill(
+                  icon: Icons.report_problem_rounded,
+                  label: 'Pending Issues',
+                  color: g.danger,
+                  onTap: () => widget.onNavigateTab
+                      ?.call(2, complaintFilter: 'Pending'),
+                ),
+                const SizedBox(width: 8),
+                _QuickActionPill(
+                  icon: Icons.account_balance_wallet_rounded,
+                  label: 'Fee Ledger',
+                  color: g.warningFg,
+                  onTap: () => widget.onNavigateTab?.call(4),
                 ),
               ],
             ),
-            child: Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Good $_greeting!',
-                      style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.85),
-                          fontSize: 14)),
-                  const SizedBox(height: 4),
-                  Text(widget.member.familyname,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      widget.member.role.toUpperCase(),
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.8),
-                    ),
-                  ),
-                ]),
-              ),
-              Container(
-                width: 60,
-                height: 60,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Icon(Icons.admin_panel_settings_rounded,
-                    color: Colors.white, size: 34),
-              ),
-            ]),
           ),
           const SizedBox(height: 20),
 
           if (_loading)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(40),
-                child: CircularProgressIndicator(),
-              ),
+            const GrihaShimmerList(
+              itemCount: 3,
+              cardHeight: 110,
+              shrinkWrap: true,
             )
           else if (_stats != null) ...[
-            const _SectionLabel(title: 'Society Overview'),
+            Text(
+              'Society Overview',
+              style: AppTheme.display(context, size: 17),
+            ),
             const SizedBox(height: 12),
             GridView.count(
               crossAxisCount: 2,
@@ -143,82 +223,154 @@ class _CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
-              childAspectRatio: 1.45,
+              childAspectRatio: 1.38,
               children: [
-                _StatCard(
-                    value: _stats!.totalMembers.toString(),
+                Entrance3D(
+                  index: 0,
+                  child: _StatCard(
+                    value: _stats!.totalMembers,
                     label: 'Total Families',
                     icon: Icons.people_rounded,
-                    color: AppTheme.primary,
-                    bg: AppTheme.infoLight),
-                _StatCard(
-                    value: _stats!.pendingComplaints.toString(),
+                    color: g.primary,
+                    bg: g.primary.withValues(alpha: 0.12),
+                    onTap: () => widget.onNavigateTab?.call(1),
+                  ),
+                ),
+                Entrance3D(
+                  index: 1,
+                  child: _StatCard(
+                    value: _stats!.pendingComplaints,
                     label: 'Pending Issues',
                     icon: Icons.report_problem_rounded,
-                    color: AppTheme.danger,
-                    bg: AppTheme.dangerLight),
-                _StatCard(
-                    value: _stats!.totalNotices.toString(),
+                    color: g.danger,
+                    bg: g.dangerBg,
+                    onTap: () => widget.onNavigateTab
+                        ?.call(2, complaintFilter: 'Pending'),
+                  ),
+                ),
+                Entrance3D(
+                  index: 2,
+                  child: _StatCard(
+                    value: _stats!.totalNotices,
                     label: 'Notices Issued',
                     icon: Icons.campaign_rounded,
-                    color: AppTheme.info,
-                    bg: AppTheme.infoLight),
-                _StatCard(
-                    value: _stats!.pendingMaintenance.toString(),
+                    color: g.info,
+                    bg: g.infoBg,
+                    onTap: () => widget.onNavigateTab?.call(3),
+                  ),
+                ),
+                Entrance3D(
+                  index: 3,
+                  child: _StatCard(
+                    value: _stats!.pendingMaintenance,
                     label: 'Pending Fees',
                     icon: Icons.account_balance_wallet_rounded,
-                    color: AppTheme.warning,
-                    bg: AppTheme.warningLight),
+                    color: g.warningFg,
+                    bg: g.warningBg,
+                    onTap: () => widget.onNavigateTab?.call(4),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
+
+            // 3D Complaint Resolution Gauge Card
+            Entrance3D(
+              index: 4,
+              child: _ResolutionHealthCard(stats: _stats!),
+            ),
+            const SizedBox(height: 22),
           ],
 
           if (_recentNotices.isNotEmpty) ...[
-            const _SectionLabel(title: 'Recent Notices'),
-            const SizedBox(height: 12),
-            ..._recentNotices.map((n) => Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.05),
-                          blurRadius: 8)
-                    ],
-                  ),
-                  child: Row(children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                          color: AppTheme.infoLight,
-                          borderRadius: BorderRadius.circular(10)),
-                      child: const Icon(Icons.campaign_rounded,
-                          color: AppTheme.info, size: 18),
+            Row(
+              children: [
+                Text(
+                  'Recent Notices',
+                  style: AppTheme.display(context, size: 17),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () => widget.onNavigateTab?.call(3),
+                  child: const Text('View all'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ...List.generate(
+              _recentNotices.length,
+              (i) {
+                final n = _recentNotices[i];
+                return Entrance3D(
+                  index: i + 5,
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: g.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: g.surfaceBorder),
+                      boxShadow: [
+                        BoxShadow(
+                          color: g.cardShadow,
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => showNoticeDetailSheet(context, n),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
                           children: [
-                            Text(n.head,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
-                                    color: AppTheme.textPrimary),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis),
-                            const SizedBox(height: 2),
-                            Text(n.date,
-                                style: const TextStyle(
-                                    fontSize: 11,
-                                    color: AppTheme.textSecondary)),
-                          ]),
+                            Container(
+                              padding: const EdgeInsets.all(9),
+                              decoration: BoxDecoration(
+                                color: g.infoBg,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(Icons.campaign_rounded,
+                                  color: g.info, size: 18),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    n.head,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13.5,
+                                      color: g.textPrimary,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${n.date} · ${n.issueBy}',
+                                    style: AppTheme.tabular(
+                                      TextStyle(
+                                        fontSize: 11.5,
+                                        color: g.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(Icons.chevron_right_rounded,
+                                size: 18, color: g.textSecondary),
+                          ],
+                        ),
+                      ),
                     ),
-                  ]),
-                )),
+                  ),
+                );
+              },
+            ),
           ],
         ],
       ),
@@ -226,58 +378,211 @@ class _CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
   }
 }
 
-class _SectionLabel extends StatelessWidget {
-  final String title;
-  const _SectionLabel({required this.title});
+class _QuickActionPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _QuickActionPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
 
   @override
-  Widget build(BuildContext context) => Text(title,
-      style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.bold,
-          color: AppTheme.textPrimary));
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return Material(
+      color: g.surface,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: g.surfaceBorder),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: g.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _StatCard extends StatelessWidget {
-  final String value;
+  final int value;
   final String label;
   final IconData icon;
   final Color color;
   final Color bg;
-  const _StatCard(
-      {required this.value,
-      required this.label,
-      required this.icon,
-      required this.color,
-      required this.bg});
+  final VoidCallback? onTap;
+
+  const _StatCard({
+    required this.value,
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.bg,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
     return Container(
-      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: g.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: g.surfaceBorder),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withValues(alpha: 0.06), blurRadius: 10)
+            color: g.cardShadow,
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
         ],
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration:
-              BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
-          child: Icon(icon, color: color, size: 20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(icon, color: color, size: 19),
+                  ),
+                  const Spacer(),
+                  Icon(Icons.north_east_rounded,
+                      size: 14, color: g.textSecondary.withValues(alpha: 0.7)),
+                ],
+              ),
+              const Spacer(),
+              TweenAnimationBuilder<int>(
+                tween: IntTween(begin: 0, end: value),
+                duration: const Duration(milliseconds: 700),
+                builder: (_, v, __) => Text(
+                  '$v',
+                  style: AppTheme.tabular(
+                    AppTheme.display(context, size: 28, color: color),
+                  ),
+                ),
+              ),
+              Text(
+                label,
+                style: TextStyle(fontSize: 11.5, color: g.textSecondary),
+              ),
+            ],
+          ),
         ),
-        const Spacer(),
-        Text(value,
-            style: TextStyle(
-                fontSize: 28, fontWeight: FontWeight.bold, color: color)),
-        Text(label,
-            style:
-                const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-      ]),
+      ),
+    );
+  }
+}
+
+class _ResolutionHealthCard extends StatelessWidget {
+  final DashboardStats stats;
+  const _ResolutionHealthCard({required this.stats});
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    final total = stats.totalComplaints;
+    final resolvedOrActive =
+        (total - stats.pendingComplaints).clamp(0, total);
+    final ratio = total == 0 ? 1.0 : resolvedOrActive / total;
+    final pct = (ratio * 100).round();
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: g.surfaceBorder),
+        boxShadow: [
+          BoxShadow(
+            color: g.cardShadow,
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Radial3DGauge(
+            progress: ratio,
+            centerValue: '$pct%',
+            centerLabel: 'Addressed',
+            color: g.success,
+            size: 86,
+          ),
+          const SizedBox(width: 18),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Issue Resolution Health',
+                  style: AppTheme.display(context, size: 15.5),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  total == 0
+                      ? 'No complaints logged in the society yet.'
+                      : '$resolvedOrActive of $total complaints are in progress or resolved.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: g.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    GrihaStatusBadge(
+                      label: '$total Total',
+                      color: g.info,
+                      background: g.infoBg,
+                    ),
+                    GrihaStatusBadge(
+                      label: '${stats.pendingComplaints} Pending',
+                      color: g.danger,
+                      background: g.dangerBg,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

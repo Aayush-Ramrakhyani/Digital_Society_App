@@ -1,15 +1,16 @@
 /*
  * add_complaint_page.dart
  *
- * Form page for residents to file a new complaint. Submits to the backend
- * with today's date and an initial status of 'Pending'. Returns true to the
- * caller on success so the complaints list can refresh immediately.
+ * Form page for residents to file a new complaint. Includes quick category
+ * chips, high-contrast guidance banner, clean multiline input layout, and a
+ * 3D confirmation dialog upon submission.
  */
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'api_service.dart';
 import 'theme.dart';
+import 'widgets/griha_widgets.dart';
 
 class AddComplaintPage extends StatefulWidget {
   final String houseno;
@@ -23,6 +24,16 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   bool _loading = false;
+  String? _selectedCategory;
+
+  static const _categories = [
+    'Water Supply',
+    'Electricity',
+    'Lift / Elevator',
+    'Parking',
+    'Cleanliness',
+    'Security',
+  ];
 
   @override
   void dispose() {
@@ -36,7 +47,8 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
     final desc = _descCtrl.text.trim();
     if (title.isEmpty || desc.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please fill in all fields')));
+        const SnackBar(content: Text('Please fill in all fields')),
+      );
       return;
     }
     setState(() => _loading = true);
@@ -49,90 +61,139 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
         'status': 'Pending',
       });
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Complaint submitted successfully!'),
-        backgroundColor: AppTheme.success,
-      ));
-      Navigator.of(context).pop(true); // true signals MemberHome to reload the complaints list
+      await show3DSuccessDialog(
+        context,
+        title: 'Complaint Filed',
+        subtitle:
+            'Your issue for House ${widget.houseno} has been sent to the committee.',
+      );
+      if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.danger));
+        SnackBar(
+          content: Text('Failed: $e'),
+          backgroundColor: context.griha.danger,
+        ),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
     return Scaffold(
       appBar: AppBar(
         title: const Text('New Complaint'),
-        flexibleSpace: Container(decoration: headerGradient),
+        flexibleSpace: Container(decoration: g.headerDecoration),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
           onPressed: () => Navigator.of(context).pop(),
         ),
+        actions: const [ThemeToggleButton()],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
-        child: Column(children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-                color: AppTheme.warningLight,
-                borderRadius: BorderRadius.circular(14)),
-            child: const Row(children: [
-              Icon(Icons.report_problem_rounded, color: AppTheme.warning, size: 26),
-              SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Describe your issue clearly so the committee can help you faster.',
-                  style: TextStyle(color: AppTheme.warning, fontSize: 13, height: 1.4),
-                ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: g.warningBg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: g.warning.withValues(alpha: 0.3)),
               ),
-            ]),
-          ),
-          const SizedBox(height: 24),
-          TextField(
-            controller: _titleCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Complaint Title',
-              hintText: 'e.g. Water supply issue',
-              prefixIcon: Icon(Icons.title_rounded, color: AppTheme.primary),
-            ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _descCtrl,
-            maxLines: 6,
-            decoration: const InputDecoration(
-              labelText: 'Description',
-              hintText: 'Describe the issue in detail...',
-              alignLabelWithHint: true,
-              prefixIcon: Padding(
-                padding: EdgeInsets.only(bottom: 104),
-                child: Icon(Icons.description_rounded, color: AppTheme.primary),
+              child: Row(
+                children: [
+                  Icon(Icons.report_problem_rounded,
+                      color: g.warningFg, size: 24),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Select a category or describe your issue clearly so the committee can resolve it faster.',
+                      style: TextStyle(
+                        color: g.warningFg,
+                        fontSize: 13,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(height: 32),
-          SizedBox(
-            width: double.infinity,
-            height: 52,
-            child: ElevatedButton.icon(
-              onPressed: _loading ? null : _submit,
-              icon: _loading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2))
-                  : const Icon(Icons.send_rounded),
-              label: const Text('Submit Complaint'),
+            const SizedBox(height: 18),
+            Text(
+              'Quick Category',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: g.textPrimary,
+              ),
             ),
-          ),
-        ]),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _categories.map((cat) {
+                final sel = _selectedCategory == cat;
+                return ChoiceChip(
+                  label: Text(cat),
+                  selected: sel,
+                  onSelected: (_) {
+                    setState(() {
+                      _selectedCategory = sel ? null : cat;
+                      if (!sel && _titleCtrl.text.trim().isEmpty) {
+                        _titleCtrl.text = '$cat issue';
+                      }
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 18),
+            TextField(
+              controller: _titleCtrl,
+              decoration: InputDecoration(
+                labelText: 'Complaint Title',
+                hintText: 'e.g. Water supply pressure low',
+                prefixIcon: Icon(Icons.title_rounded, color: g.primary),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _descCtrl,
+              maxLines: 6,
+              textAlignVertical: TextAlignVertical.top,
+              decoration: const InputDecoration(
+                labelText: 'Description',
+                hintText: 'Describe location, timing, and details...',
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 28),
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: ElevatedButton.icon(
+                onPressed: _loading ? null : _submit,
+                icon: _loading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Icon(Icons.send_rounded),
+                label: const Text('Submit Complaint'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

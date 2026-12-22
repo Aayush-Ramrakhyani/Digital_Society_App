@@ -1,10 +1,9 @@
 /*
  * member_home.dart
  *
- * Root scaffold for regular residents. Hosts three tabs via IndexedStack:
- * Notices, Complaints, and Profile. Holds a GlobalKey for ComplaintsTab so
- * the list can be refreshed after a new complaint is filed from AddComplaintPage.
- * The FAB is only visible on the Complaints tab.
+ * Root scaffold for residents. Hosts four tabs (Notices, Complaints, Dues,
+ * Profile) inside a floating frosted pill navigation bar with theme toggle,
+ * unit pill badge, and smooth tab transitions.
  */
 
 import 'package:flutter/material.dart';
@@ -12,9 +11,11 @@ import 'models.dart';
 import 'theme.dart';
 import 'notices_tab.dart';
 import 'complaints_tab.dart';
+import 'member_dues_tab.dart';
 import 'profile_tab.dart';
 import 'add_complaint_page.dart';
 import 'login_page.dart';
+import 'widgets/griha_widgets.dart';
 
 class MemberHome extends StatefulWidget {
   final MemberCredential member;
@@ -26,7 +27,7 @@ class MemberHome extends StatefulWidget {
 
 class _MemberHomeState extends State<MemberHome> {
   int _idx = 0;
-  final _complaintsKey = GlobalKey<ComplaintsTabState>(); // needed to call load() on the tab after adding a complaint
+  final _complaintsKey = GlobalKey<ComplaintsTabState>();
 
   void _logout() {
     Navigator.of(context).pushAndRemoveUntil(
@@ -51,17 +52,46 @@ class _MemberHomeState extends State<MemberHome> {
     }
   }
 
+  void _goToDues() => setState(() => _idx = 2);
+
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
     return Scaffold(
+      extendBody: true,
       appBar: AppBar(
-        flexibleSpace: Container(decoration: headerGradient),
-        title: const Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.apartment_rounded, color: Colors.white, size: 22),
-          SizedBox(width: 8),
-          Text('Griha'),
-        ]),
+        flexibleSpace: Container(decoration: g.headerDecoration),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.apartment_rounded, color: Colors.white, size: 22),
+            SizedBox(width: 8),
+            Text('Griha'),
+          ],
+        ),
         actions: [
+          Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+              ),
+              child: Text(
+                widget.member.houseno,
+                style: AppTheme.tabular(
+                  const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const ThemeToggleButton(),
           IconButton(
             icon: const Icon(Icons.logout_rounded, color: Colors.white),
             tooltip: 'Logout',
@@ -72,19 +102,20 @@ class _MemberHomeState extends State<MemberHome> {
       body: IndexedStack(
         index: _idx,
         children: [
-          const NoticesTab(),
+          NoticesTab(onOpenDues: _goToDues),
           ComplaintsTab(key: _complaintsKey, houseno: widget.member.houseno),
-          ProfileTab(member: widget.member),
+          MemberDuesTab(member: widget.member),
+          ProfileTab(member: widget.member, onOpenDues: _goToDues),
         ],
       ),
-      floatingActionButton: _idx == 1 // FAB is shown only on the Complaints tab (index 1)
-          ? FloatingActionButton(
+      floatingActionButton: _idx == 1
+          ? FloatingActionButton.extended(
               onPressed: _openAddComplaint,
-              tooltip: 'File a complaint',
-              child: const Icon(Icons.add_rounded),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Report Issue'),
             )
           : null,
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: FloatingGlassNavBar(
         selectedIndex: _idx,
         onDestinationSelected: (i) => setState(() => _idx = i),
         destinations: const [
@@ -97,6 +128,11 @@ class _MemberHomeState extends State<MemberHome> {
             icon: Icon(Icons.report_problem_outlined),
             selectedIcon: Icon(Icons.report_problem_rounded),
             label: 'Complaints',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: Icon(Icons.account_balance_wallet_rounded),
+            label: 'Dues',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),

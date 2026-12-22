@@ -1,10 +1,9 @@
 /*
  * committee_complaints_tab.dart
  *
- * Committee view of all society-wide complaints. Supports text search and
- * status filters. Tapping a card opens _UpdateSheet — a bottom sheet where
- * the committee can change the status, record action taken, and leave
- * feedback for the resident. Stamping a finish date happens only on Resolved.
+ * Committee view of all society-wide complaints with live search + clear
+ * controller, status count chips, staggered 3D card entrances, shimmer loader,
+ * and an updated resolution bottom sheet with 3D success confirmation.
  */
 
 import 'package:flutter/material.dart';
@@ -12,16 +11,18 @@ import 'package:intl/intl.dart';
 import 'api_service.dart';
 import 'models.dart';
 import 'theme.dart';
+import 'widgets/griha_widgets.dart';
 
 class CommitteeComplaintsTab extends StatefulWidget {
   const CommitteeComplaintsTab({super.key});
 
   @override
   State<CommitteeComplaintsTab> createState() =>
-      _CommitteeComplaintsTabState();
+      CommitteeComplaintsTabState();
 }
 
-class _CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
+class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
+  final _searchCtrl = TextEditingController();
   List<Complaint> _complaints = [];
   List<Complaint> _filtered = [];
   bool _loading = true;
@@ -33,10 +34,23 @@ class _CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
   @override
   void initState() {
     super.initState();
-    _load();
+    load();
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void setStatusFilter(String status) {
+    setState(() {
+      _statusFilter = status;
+      _applyFilter();
+    });
+  }
+
+  Future<void> load() async {
     setState(() => _loading = true);
     try {
       final data = await ApiService.getComplaints();
@@ -53,212 +67,217 @@ class _CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
   }
 
   void _applyFilter() {
+    final q = _search.toLowerCase();
     _filtered = _complaints.where((c) {
-      final matchSearch = _search.isEmpty ||
-          c.title.toLowerCase().contains(_search.toLowerCase()) ||
-          c.houseno.toLowerCase().contains(_search.toLowerCase());
-      final matchStatus =
-          _statusFilter == 'All' || c.status == _statusFilter;
+      final matchSearch = q.isEmpty ||
+          c.title.toLowerCase().contains(q) ||
+          c.houseno.toLowerCase().contains(q) ||
+          c.description.toLowerCase().contains(q);
+      final matchStatus = _statusFilter == 'All' || c.status == _statusFilter;
       return matchSearch && matchStatus;
     }).toList();
   }
 
-  Color _statusColor(String s) {
+  int _countFor(String status) => status == 'All'
+      ? _complaints.length
+      : _complaints.where((c) => c.status == status).length;
+
+  Color _statusColor(GrihaThemeColors g, String s) {
     switch (s) {
       case 'Resolved':
-        return AppTheme.success;
+        return g.success;
       case 'In Progress':
-        return AppTheme.warning;
+        return g.warningFg;
       default:
-        return AppTheme.danger;
+        return g.danger;
     }
   }
 
-  Color _statusBg(String s) {
+  Color _statusBg(GrihaThemeColors g, String s) {
     switch (s) {
       case 'Resolved':
-        return AppTheme.successLight;
+        return g.successBg;
       case 'In Progress':
-        return AppTheme.warningLight;
+        return g.warningBg;
       default:
-        return AppTheme.dangerLight;
+        return g.dangerBg;
     }
   }
 
-  // isScrollControlled lets the sheet grow tall enough to avoid the keyboard
   void _openUpdate(Complaint c) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _UpdateSheet(complaint: c, onSaved: _load),
+      builder: (_) => _UpdateSheet(complaint: c, onSaved: load),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(children: [
-      Container(
-        color: Colors.white,
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-        child: Column(children: [
-          TextField(
-            onChanged: (q) =>
-                setState(() {
-                  _search = q;
-                  _applyFilter();
-                }),
-            decoration: const InputDecoration(
-              hintText: 'Search complaint or house no...',
-              prefixIcon:
-                  Icon(Icons.search_rounded, color: AppTheme.textSecondary),
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 34,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _statuses.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, i) {
-                final s = _statuses[i];
-                final sel = _statusFilter == s;
-                return FilterChip(
-                  label: Text(s),
-                  selected: sel,
-                  onSelected: (_) => setState(() {
-                    _statusFilter = s;
-                    _applyFilter();
-                  }),
-                  selectedColor: AppTheme.primary.withValues(alpha: 0.15),
-                  checkmarkColor: AppTheme.primary,
-                  labelStyle: TextStyle(
-                    fontSize: 12,
-                    color: sel ? AppTheme.primary : AppTheme.textSecondary,
-                    fontWeight:
-                        sel ? FontWeight.w600 : FontWeight.normal,
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 10),
-        ]),
-      ),
-      Expanded(
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(
-                onRefresh: _load,
-                child: _filtered.isEmpty
-                    ? Center(
-                        child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.inbox_rounded,
-                                  size: 72, color: Colors.grey[300]),
-                              const SizedBox(height: 16),
-                              const Text('No complaints found',
-                                  style: TextStyle(
-                                      color: AppTheme.textSecondary,
-                                      fontSize: 15)),
-                            ]),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        itemCount: _filtered.length,
-                        itemBuilder: (_, i) {
-                          final c = _filtered[i];
-                          return Card(
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(16),
-                              onTap: () => _openUpdate(c),
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: AppTheme.primary
-                                                .withValues(alpha: 0.1),
-                                            borderRadius:
-                                                BorderRadius.circular(8),
+    final g = context.griha;
+    return Column(
+      children: [
+        GrihaSearchHeader(
+          controller: _searchCtrl,
+          hintText: 'Search complaint or house no...',
+          onChanged: (q) => setState(() {
+            _search = q;
+            _applyFilter();
+          }),
+          filters: _statuses,
+          selectedFilter: _statusFilter,
+          filterLabelBuilder: (s) => '$s (${_countFor(s)})',
+          onFilterSelected: (s) => setStatusFilter(s),
+        ),
+        Expanded(
+          child: _loading
+              ? const GrihaShimmerList(itemCount: 4, cardHeight: 120)
+              : RefreshIndicator(
+                  onRefresh: load,
+                  child: _filtered.isEmpty
+                      ? GrihaEmptyState(
+                          icon: Icons.inbox_rounded,
+                          title: 'No complaints found',
+                          subtitle: _search.isNotEmpty || _statusFilter != 'All'
+                              ? 'Try clearing your search or changing status filters.'
+                              : 'No resident complaints logged yet.',
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(0, 8, 0, 108),
+                          itemCount: _filtered.length,
+                          itemBuilder: (_, i) {
+                            final c = _filtered[i];
+                            final stColor = _statusColor(g, c.status);
+                            final stBg = _statusBg(g, c.status);
+                            return Entrance3D(
+                              index: i,
+                              child: Card(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () => _openUpdate(c),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      border: Border(
+                                        left: BorderSide(
+                                            color: stColor, width: 4),
+                                      ),
+                                      borderRadius: BorderRadius.circular(18),
+                                    ),
+                                    padding: const EdgeInsets.all(15),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 9,
+                                                      vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: g.primary
+                                                    .withValues(alpha: 0.12),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                              ),
+                                              child: Text(
+                                                'House ${c.houseno}',
+                                                style: AppTheme.tabular(
+                                                  TextStyle(
+                                                    color: g.primary,
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const Spacer(),
+                                            GrihaStatusBadge(
+                                              label: c.status,
+                                              color: stColor,
+                                              background: stBg,
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 9),
+                                        Text(
+                                          c.title,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 14.5,
+                                            color: g.textPrimary,
                                           ),
-                                          child: Text('House ${c.houseno}',
-                                              style: const TextStyle(
-                                                  color: AppTheme.primary,
-                                                  fontSize: 11,
-                                                  fontWeight:
-                                                      FontWeight.w600)),
                                         ),
-                                        const Spacer(),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 10, vertical: 4),
-                                          decoration: BoxDecoration(
-                                              color: _statusBg(c.status),
-                                              borderRadius:
-                                                  BorderRadius.circular(20)),
-                                          child: Text(c.status,
-                                              style: TextStyle(
-                                                  color:
-                                                      _statusColor(c.status),
-                                                  fontSize: 11,
-                                                  fontWeight:
-                                                      FontWeight.w600)),
-                                        ),
-                                      ]),
-                                      const SizedBox(height: 8),
-                                      Text(c.title,
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 14,
-                                              color: AppTheme.textPrimary)),
-                                      const SizedBox(height: 4),
-                                      Text(c.description,
-                                          style: const TextStyle(
-                                              color: AppTheme.textSecondary,
-                                              fontSize: 13,
-                                              height: 1.3),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          c.description,
+                                          style: TextStyle(
+                                            color: g.textSecondary,
+                                            fontSize: 13,
+                                            height: 1.38,
+                                          ),
                                           maxLines: 2,
-                                          overflow: TextOverflow.ellipsis),
-                                      const SizedBox(height: 8),
-                                      Row(children: [
-                                        const Icon(
-                                            Icons.calendar_today_rounded,
-                                            size: 12,
-                                            color: AppTheme.textSecondary),
-                                        const SizedBox(width: 4),
-                                        Text(c.date,
-                                            style: const TextStyle(
-                                                fontSize: 11,
-                                                color:
-                                                    AppTheme.textSecondary)),
-                                        const Spacer(),
-                                        const Text('Tap to update',
-                                            style: TextStyle(
-                                                fontSize: 11,
-                                                color: AppTheme.primary)),
-                                        const Icon(
-                                            Icons.chevron_right_rounded,
-                                            size: 14,
-                                            color: AppTheme.primary),
-                                      ]),
-                                    ]),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Row(
+                                          children: [
+                                            Icon(Icons.calendar_today_rounded,
+                                                size: 12,
+                                                color: g.textSecondary),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              c.date,
+                                              style: AppTheme.tabular(
+                                                TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: g.textSecondary,
+                                                ),
+                                              ),
+                                            ),
+                                            if (c.finishDate != null &&
+                                                c.finishDate!.isNotEmpty) ...[
+                                              const SizedBox(width: 10),
+                                              Icon(Icons.task_alt_rounded,
+                                                  size: 12, color: g.success),
+                                              const SizedBox(width: 3),
+                                              Text(
+                                                c.finishDate!,
+                                                style: AppTheme.tabular(
+                                                  TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: g.success,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                            const Spacer(),
+                                            Text(
+                                              'Update',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: g.primary,
+                                              ),
+                                            ),
+                                            Icon(Icons.chevron_right_rounded,
+                                                size: 15, color: g.primary),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-      ),
-    ]);
+                            );
+                          },
+                        ),
+                ),
+        ),
+      ],
+    );
   }
 }
 
@@ -292,34 +311,38 @@ class _UpdateSheetState extends State<_UpdateSheet> {
     super.dispose();
   }
 
-  Color _chipColor(String s) {
+  Color _chipBg(GrihaThemeColors g, String s) {
     switch (s) {
-      case 'Resolved': return AppTheme.successLight;
-      case 'In Progress': return AppTheme.warningLight;
-      default: return AppTheme.dangerLight;
+      case 'Resolved':
+        return g.successBg;
+      case 'In Progress':
+        return g.warningBg;
+      default:
+        return g.dangerBg;
     }
   }
 
-  Color _chipTextColor(String s) {
+  Color _chipFg(GrihaThemeColors g, String s) {
     switch (s) {
-      case 'Resolved': return AppTheme.success;
-      case 'In Progress': return AppTheme.warning;
-      default: return AppTheme.danger;
+      case 'Resolved':
+        return g.success;
+      case 'In Progress':
+        return g.warningFg;
+      default:
+        return g.danger;
     }
   }
 
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
-      // finishDate is only stamped when moving to Resolved; stays null otherwise
       final finishDate = _status == 'Resolved'
           ? DateFormat('yyyy-MM-dd').format(DateTime.now())
           : null;
       await ApiService.updateComplaint(widget.complaint.id!, {
         'status': _status,
-        'action': _actionCtrl.text.trim().isEmpty
-            ? null
-            : _actionCtrl.text.trim(),
+        'action':
+            _actionCtrl.text.trim().isEmpty ? null : _actionCtrl.text.trim(),
         'feedback': _feedbackCtrl.text.trim().isEmpty
             ? null
             : _feedbackCtrl.text.trim(),
@@ -328,122 +351,140 @@ class _UpdateSheetState extends State<_UpdateSheet> {
       if (!mounted) return;
       Navigator.of(context).pop();
       widget.onSaved();
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Complaint updated successfully!'),
-        backgroundColor: AppTheme.success,
-      ));
+      show3DSuccessDialog(
+        context,
+        title: 'Complaint Updated',
+        subtitle:
+            'House ${widget.complaint.houseno} issue is now marked "$_status".',
+      );
     } catch (e) {
+      if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.danger));
+        SnackBar(
+          content: Text('Failed: $e'),
+          backgroundColor: context.griha.danger,
+        ),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        border: Border.all(color: g.surfaceBorder),
       ),
       padding: EdgeInsets.fromLTRB(
-          20, 16, 20, MediaQuery.of(context).viewInsets.bottom + 20),
+        20,
+        14,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 22,
+      ),
       child: SingleChildScrollView(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                  color: Colors.grey[300],
-                  borderRadius: BorderRadius.circular(2)),
-            ),
-          ),
-          const SizedBox(height: 18),
-          const Text('Update Complaint',
-              style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.textPrimary)),
-          const SizedBox(height: 2),
-          Text(widget.complaint.title,
-              style: const TextStyle(
-                  color: AppTheme.textSecondary, fontSize: 13)),
-          const SizedBox(height: 18),
-          const Text('Status',
-              style: TextStyle(
-                  fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: ['Pending', 'In Progress', 'Resolved'].map((s) {
-              final sel = _status == s;
-              return ChoiceChip(
-                label: Text(s),
-                selected: sel,
-                onSelected: (_) => setState(() => _status = s),
-                selectedColor: _chipColor(s),
-                labelStyle: TextStyle(
-                  color: sel ? _chipTextColor(s) : AppTheme.textSecondary,
-                  fontWeight:
-                      sel ? FontWeight.w600 : FontWeight.normal,
-                  fontSize: 12,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: g.divider,
+                  borderRadius: BorderRadius.circular(2),
                 ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _actionCtrl,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              labelText: 'Action Taken',
-              hintText: 'What action was taken to resolve this?',
-              prefixIcon:
-                  Icon(Icons.engineering_rounded, color: AppTheme.primary),
-              alignLabelWithHint: true,
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _feedbackCtrl,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              labelText: 'Feedback / Remarks',
-              hintText: 'Any message for the resident...',
-              prefixIcon:
-                  Icon(Icons.feedback_rounded, color: AppTheme.primary),
-              alignLabelWithHint: true,
-            ),
-          ),
-          const SizedBox(height: 22),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => Navigator.of(context).pop(),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-                child: const Text('Cancel'),
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton(
-                onPressed: _saving ? null : _save,
-                child: _saving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2))
-                    : const Text('Save Changes'),
+            const SizedBox(height: 16),
+            Text(
+              'Update Complaint',
+              style: AppTheme.display(context, size: 19),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              '${widget.complaint.houseno} · ${widget.complaint.title}',
+              style: TextStyle(color: g.textSecondary, fontSize: 13),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Status',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: g.textPrimary,
               ),
             ),
-          ]),
-        ]),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: ['Pending', 'In Progress', 'Resolved'].map((s) {
+                final sel = _status == s;
+                return ChoiceChip(
+                  label: Text(s),
+                  selected: sel,
+                  onSelected: (_) => setState(() => _status = s),
+                  selectedColor: _chipBg(g, s),
+                  labelStyle: TextStyle(
+                    color: sel ? _chipFg(g, s) : g.textSecondary,
+                    fontWeight: sel ? FontWeight.w600 : FontWeight.normal,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _actionCtrl,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: 'Action Taken',
+                hintText: 'What action was taken to resolve this?',
+                prefixIcon: Icon(Icons.engineering_rounded, color: g.primary),
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _feedbackCtrl,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: 'Feedback / Remarks',
+                hintText: 'Any message for the resident...',
+                prefixIcon: Icon(Icons.feedback_rounded, color: g.primary),
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: _saving ? null : _save,
+                    child: _saving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Text('Save Changes'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

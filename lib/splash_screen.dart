@@ -1,11 +1,10 @@
 /*
  * splash_screen.dart
  *
- * Animated splash screen shown at app startup. Runs a 1800 ms reveal
- * sequence (arc rings, logo pop, staggered letter slide, tagline fade)
- * then automatically navigates to LoginPage after 3400 ms.
- * Contains three animation controllers, a CustomPainter (_RingPainter),
- * and a wave-dots loader widget (_WaveDots).
+ * Animated 3D splash screen shown at app startup. Features a 3D isometric
+ * building emblem with sequentially illuminated windows, tilted 3D orbital
+ * rings split into back/front depth layers, staggered letter reveal, and a
+ * cancellable navigation timer into LoginPage with a Hero transition.
  */
 
 import 'dart:async';
@@ -13,6 +12,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'theme.dart';
 import 'login_page.dart';
+import 'widgets/griha_widgets.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -23,16 +23,15 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
-  // Main reveal sequence
   late final AnimationController _main;
-  // Continuous ring rotation
-  late final AnimationController _rotate;
-  // Pulsing glow behind icon
+  late final AnimationController _orbit;
   late final AnimationController _pulse;
+  Timer? _navTimer;
 
   late final Animation<double> _arcDraw;
   late final Animation<double> _logoScale;
   late final Animation<double> _logoFade;
+  late final Animation<double> _windowGlow;
   late final List<Animation<double>> _letterFade;
   late final List<Animation<Offset>> _letterSlide;
   late final Animation<double> _tagFade;
@@ -46,72 +45,93 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
 
     _main = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1800));
-    _rotate = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 5000))
-      ..repeat();
+      vsync: this,
+      duration: const Duration(milliseconds: 1900),
+    );
+    _orbit = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 6000),
+    )..repeat();
     _pulse = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1600))
-      ..repeat(reverse: true);
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat(reverse: true);
 
-    // Arcs draw in during first half
     _arcDraw = CurvedAnimation(
+      parent: _main,
+      curve: const Interval(0.0, 0.52, curve: Curves.easeOut),
+    );
+    _logoScale = Tween<double>(begin: 0.25, end: 1.0).animate(
+      CurvedAnimation(
         parent: _main,
-        curve: const Interval(0.0, 0.5, curve: Curves.easeOut));
-
-    // Logo elastic pop
-    _logoScale = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(
-            parent: _main,
-            curve: const Interval(0.08, 0.58, curve: Curves.elasticOut)));
+        curve: const Interval(0.06, 0.58, curve: Curves.elasticOut),
+      ),
+    );
     _logoFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(
-            parent: _main,
-            curve: const Interval(0.08, 0.32, curve: Curves.easeIn)));
+      CurvedAnimation(
+        parent: _main,
+        curve: const Interval(0.06, 0.30, curve: Curves.easeIn),
+      ),
+    );
+    _windowGlow = CurvedAnimation(
+      parent: _main,
+      curve: const Interval(0.28, 0.85, curve: Curves.easeInOut),
+    );
 
-    // Each letter of "Griha" staggers in
     _letterFade = List.generate(_name.length, (i) {
-      final s = 0.42 + i * 0.05;
-      return Tween<double>(begin: 0.0, end: 1.0).animate(CurvedAnimation(
+      final s = 0.40 + i * 0.055;
+      return Tween<double>(begin: 0.0, end: 1.0).animate(
+        CurvedAnimation(
           parent: _main,
-          curve: Interval(s, (s + 0.2).clamp(0.0, 1.0),
-              curve: Curves.easeOut)));
+          curve: Interval(s, (s + 0.22).clamp(0.0, 1.0), curve: Curves.easeOut),
+        ),
+      );
     });
     _letterSlide = List.generate(_name.length, (i) {
-      final s = 0.42 + i * 0.05;
+      final s = 0.40 + i * 0.055;
       return Tween<Offset>(
-              begin: const Offset(0, 1.2), end: Offset.zero)
-          .animate(CurvedAnimation(
-              parent: _main,
-              curve: Interval(s, (s + 0.2).clamp(0.0, 1.0),
-                  curve: Curves.easeOut)));
+        begin: const Offset(0, 1.1),
+        end: Offset.zero,
+      ).animate(
+        CurvedAnimation(
+          parent: _main,
+          curve: Interval(s, (s + 0.22).clamp(0.0, 1.0), curve: Curves.easeOut),
+        ),
+      );
     });
 
-    // Tagline and dots
     _tagFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(
-            parent: _main,
-            curve: const Interval(0.76, 0.96, curve: Curves.easeOut)));
-    _tagSlide = Tween<Offset>(begin: const Offset(0, 0.6), end: Offset.zero)
-        .animate(CurvedAnimation(
-            parent: _main,
-            curve: const Interval(0.76, 0.96, curve: Curves.easeOut)));
+      CurvedAnimation(
+        parent: _main,
+        curve: const Interval(0.74, 0.96, curve: Curves.easeOut),
+      ),
+    );
+    _tagSlide = Tween<Offset>(
+      begin: const Offset(0, 0.55),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _main,
+        curve: const Interval(0.74, 0.96, curve: Curves.easeOut),
+      ),
+    );
     _dotsFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(
-            parent: _main,
-            curve: const Interval(0.88, 1.0, curve: Curves.easeOut)));
+      CurvedAnimation(
+        parent: _main,
+        curve: const Interval(0.86, 1.0, curve: Curves.easeOut),
+      ),
+    );
 
     _main.forward();
 
-    // 3400 ms gives the 1800 ms animation time to finish plus a ~1.5 s hold before navigating
-    Timer(const Duration(milliseconds: 3400), () {
+    _navTimer = Timer(const Duration(milliseconds: 3400), () {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
           pageBuilder: (_, __, ___) => const LoginPage(),
           transitionsBuilder: (_, anim, __, child) =>
               FadeTransition(opacity: anim, child: child),
-          transitionDuration: const Duration(milliseconds: 600),
+          transitionDuration: const Duration(milliseconds: 650),
         ),
       );
     });
@@ -119,8 +139,9 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   void dispose() {
+    _navTimer?.cancel();
     _main.dispose();
-    _rotate.dispose();
+    _orbit.dispose();
     _pulse.dispose();
     super.dispose();
   }
@@ -129,118 +150,154 @@ class _SplashScreenState extends State<SplashScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.primaryDark,
-      body: SizedBox.expand(
-        child: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                AppTheme.primaryDark,
-                AppTheme.primary,
-                AppTheme.primaryLight,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Color(0xFF12062B),
+                  AppTheme.primary,
+                  AppTheme.primaryLight,
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
             ),
           ),
-          child: SafeArea(
+          AnimatedBuilder(
+            animation: _orbit,
+            builder: (_, __) => CustomPaint(
+              painter: _AmbientStarsPainter(phase: _orbit.value * 2 * math.pi),
+            ),
+          ),
+          SafeArea(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 const Spacer(flex: 2),
-
-                // Logo surrounded by animated rings
                 AnimatedBuilder(
-                  animation:
-                      Listenable.merge([_main, _rotate, _pulse]),
-                  builder: (_, __) => SizedBox(
-                    width: 210,
-                    height: 210,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // Decorative arcs via CustomPainter
-                        CustomPaint(
-                          size: const Size(210, 210),
-                          painter: _RingPainter(
-                            progress: _arcDraw.value,
-                            rotation:
-                                _rotate.value * 2 * math.pi,
-                            pulse: _pulse.value,
+                  animation: Listenable.merge([_main, _orbit, _pulse]),
+                  builder: (_, __) {
+                    final angle = _orbit.value * 2 * math.pi;
+                    final gentleY = math.sin(angle) * 0.12;
+                    final gentleX = math.cos(angle) * 0.06;
+                    final cardMatrix = Matrix4.identity()
+                      ..setEntry(3, 2, 0.0012)
+                      ..rotateX(gentleX)
+                      ..rotateY(gentleY);
+
+                    return SizedBox(
+                      width: 244,
+                      height: 244,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          // Back orbital depth layer
+                          CustomPaint(
+                            size: const Size(244, 244),
+                            painter: _Orbital3DPainter(
+                              progress: _arcDraw.value,
+                              rotation: angle,
+                              pulse: _pulse.value,
+                              frontLayer: false,
+                            ),
                           ),
-                        ),
-                        // Icon tile
-                        ScaleTransition(
-                          scale: _logoScale,
-                          child: FadeTransition(
-                            opacity: _logoFade,
-                            child: Container(
-                              width: 116,
-                              height: 116,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius:
-                                    BorderRadius.circular(34),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppTheme.accent
-                                        .withValues(alpha: 0.55),
-                                    blurRadius: 38,
-                                    spreadRadius: 6,
+                          // 3D Isometric building centerpiece
+                          Hero(
+                            tag: 'griha_logo_hero',
+                            child: ScaleTransition(
+                              scale: _logoScale,
+                              child: FadeTransition(
+                                opacity: _logoFade,
+                                child: Transform(
+                                  alignment: Alignment.center,
+                                  transform: cardMatrix,
+                                  child: Container(
+                                    width: 122,
+                                    height: 122,
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        colors: [Colors.white, Color(0xFFF3EEFF)],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      ),
+                                      borderRadius: BorderRadius.circular(34),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(alpha: 0.7),
+                                        width: 1.5,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: AppTheme.accent
+                                              .withValues(alpha: 0.45),
+                                          blurRadius: 34,
+                                          spreadRadius: 4,
+                                        ),
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.30),
+                                          blurRadius: 22,
+                                          offset: const Offset(0, 12),
+                                        ),
+                                      ],
+                                    ),
+                                    child: CustomPaint(
+                                      painter: IsometricBuildingPainter(
+                                        glowProgress: _windowGlow.value,
+                                        primaryColor: AppTheme.primary,
+                                        accentColor: AppTheme.accent,
+                                      ),
+                                    ),
                                   ),
-                                  BoxShadow(
-                                    color: Colors.black
-                                        .withValues(alpha: 0.22),
-                                    blurRadius: 20,
-                                    offset: const Offset(0, 8),
-                                  ),
-                                ],
-                              ),
-                              child: const Icon(
-                                Icons.home_rounded,
-                                size: 68,
-                                color: AppTheme.primary,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
+                          // Front orbital depth layer (passes over the card edges)
+                          IgnorePointer(
+                            child: CustomPaint(
+                              size: const Size(244, 244),
+                              painter: _Orbital3DPainter(
+                                progress: _arcDraw.value,
+                                rotation: angle,
+                                pulse: _pulse.value,
+                                frontLayer: true,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
-
-                const SizedBox(height: 40),
-
-                // "G · r · i · h · a" — each letter slides up individually
+                const SizedBox(height: 36),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: List.generate(
                     _name.length,
                     (i) => Padding(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
                       child: FadeTransition(
                         opacity: _letterFade[i],
                         child: SlideTransition(
                           position: _letterSlide[i],
                           child: Text(
                             _name[i],
-                            style: const TextStyle(
+                            style: AppTheme.display(
+                              context,
+                              size: 56,
                               color: Colors.white,
-                              fontSize: 60,
-                              fontWeight: FontWeight.bold,
-                              height: 1.0,
-                            ),
+                            ).copyWith(height: 1.0, letterSpacing: 1.0),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 10),
-
-                // Tagline
                 SlideTransition(
                   position: _tagSlide,
                   child: FadeTransition(
@@ -248,110 +305,178 @@ class _SplashScreenState extends State<SplashScreen>
                     child: Text(
                       'Your Home, Your Community',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.72),
-                        fontSize: 13,
-                        letterSpacing: 0.6,
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontSize: 13.5,
+                        letterSpacing: 0.8,
                       ),
                     ),
                   ),
                 ),
-
                 const Spacer(flex: 2),
-
-                // Wave dots loader
                 FadeTransition(
                   opacity: _dotsFade,
                   child: const _WaveDots(),
                 ),
-                const SizedBox(height: 52),
+                const SizedBox(height: 48),
               ],
             ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-// Draws rotating saffron arc-dashes + white arc-dashes + pulsing glow
-class _RingPainter extends CustomPainter {
+class _AmbientStarsPainter extends CustomPainter {
+  final double phase;
+  const _AmbientStarsPainter({required this.phase});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pts = [
+      const Offset(0.15, 0.16),
+      const Offset(0.84, 0.14),
+      const Offset(0.22, 0.34),
+      const Offset(0.78, 0.38),
+      const Offset(0.12, 0.72),
+      const Offset(0.88, 0.76),
+      const Offset(0.48, 0.10),
+    ];
+    for (int i = 0; i < pts.length; i++) {
+      final p = pts[i];
+      final twinkle = (math.sin(phase + i * 1.1) + 1) * 0.5;
+      canvas.drawCircle(
+        Offset(size.width * p.dx, size.height * p.dy),
+        1.5 + twinkle * 1.8,
+        Paint()
+          ..color = (i.isEven ? AppTheme.accent : Colors.white)
+              .withValues(alpha: 0.14 + twinkle * 0.28),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AmbientStarsPainter old) => old.phase != phase;
+}
+
+/// Projects two 3D tilted orbital rings with front/back occlusion splits.
+class _Orbital3DPainter extends CustomPainter {
   final double progress;
   final double rotation;
   final double pulse;
+  final bool frontLayer;
 
-  const _RingPainter({
+  const _Orbital3DPainter({
     required this.progress,
     required this.rotation,
     required this.pulse,
+    required this.frontLayer,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (progress <= 0.01) return;
     final center = Offset(size.width / 2, size.height / 2);
 
-    // Soft amber glow that breathes with pulse
-    final glowPaint = Paint()
-      ..color = AppTheme.accent
-          .withValues(alpha: (0.05 + pulse * 0.10) * progress)
-      ..style = PaintingStyle.fill
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18);
-    canvas.drawCircle(center, 72 + pulse * 14, glowPaint);
+    if (!frontLayer) {
+      final glowPaint = Paint()
+        ..color = AppTheme.accent
+            .withValues(alpha: (0.07 + pulse * 0.10) * progress)
+        ..style = PaintingStyle.fill
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 22);
+      canvas.drawCircle(center, 78 + pulse * 14, glowPaint);
+    }
 
-    // Inner thin static circle
-    canvas.drawCircle(
-      center,
-      66,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.10 * progress)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1,
+    _drawTiltedOrbit(
+      canvas: canvas,
+      center: center,
+      radiusX: 102,
+      radiusY: 42,
+      tiltZ: -0.45,
+      orbitAngle: rotation,
+      color: AppTheme.accent,
+      strokeWidth: 2.4,
+      dotCount: 3,
     );
 
-    // Outer saffron arc dashes — 6 arcs, rotate clockwise
-    final p1 = Paint()
-      ..color = AppTheme.accent.withValues(alpha: 0.85 * progress)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.8
-      ..strokeCap = StrokeCap.round;
-    final r1 = Rect.fromCircle(center: center, radius: 84);
-    for (int i = 0; i < 6; i++) {
-      canvas.drawArc(
-          r1, rotation + i * (math.pi / 3), 0.42 * progress, false, p1);
+    _drawTiltedOrbit(
+      canvas: canvas,
+      center: center,
+      radiusX: 108,
+      radiusY: 36,
+      tiltZ: 0.62,
+      orbitAngle: -rotation * 1.15,
+      color: Colors.white,
+      strokeWidth: 1.5,
+      dotCount: 2,
+    );
+  }
+
+  void _drawTiltedOrbit({
+    required Canvas canvas,
+    required Offset center,
+    required double radiusX,
+    required double radiusY,
+    required double tiltZ,
+    required double orbitAngle,
+    required Color color,
+    required double strokeWidth,
+    required int dotCount,
+  }) {
+    const steps = 64;
+    final cosZ = math.cos(tiltZ);
+    final sinZ = math.sin(tiltZ);
+
+    Offset project(double theta) {
+      final x = radiusX * math.cos(theta) * progress;
+      final y = radiusY * math.sin(theta) * progress;
+      return Offset(
+        center.dx + x * cosZ - y * sinZ,
+        center.dy + x * sinZ + y * cosZ,
+      );
     }
 
-    // Outermost white arc dashes — 8 arcs, rotate counter-clockwise
-    final p2 = Paint()
-      ..color = Colors.white.withValues(alpha: 0.22 * progress)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
-    final r2 = Rect.fromCircle(center: center, radius: 100);
-    for (int i = 0; i < 8; i++) {
-      canvas.drawArc(
-          r2, -rotation + i * (math.pi / 4), 0.28 * progress, false, p2);
+    for (int i = 0; i < steps; i++) {
+      final t1 = (i / steps) * math.pi * 2;
+      final t2 = ((i + 1) / steps) * math.pi * 2;
+      final mid = (t1 + t2) / 2;
+      final isFront = math.sin(mid) >= 0;
+      if (isFront != frontLayer) continue;
+
+      final p1 = project(t1);
+      final p2 = project(t2);
+      final depthAlpha = isFront ? 0.80 : 0.20;
+      canvas.drawLine(
+        p1,
+        p2,
+        Paint()
+          ..color = color.withValues(alpha: depthAlpha * progress)
+          ..strokeWidth = isFront ? strokeWidth : strokeWidth * 0.72
+          ..strokeCap = StrokeCap.round,
+      );
     }
 
-    // Small saffron dots at cardinal points of the middle ring
-    final dotPaint = Paint()
-      ..color = AppTheme.accent.withValues(alpha: 0.9 * progress)
-      ..style = PaintingStyle.fill;
-    for (int i = 0; i < 4; i++) {
-      final angle = rotation * 1.5 + i * (math.pi / 2);
-      final x = center.dx + 84 * math.cos(angle);
-      final y = center.dy + 84 * math.sin(angle);
-      canvas.drawCircle(Offset(x, y), 3.5 * progress, dotPaint);
+    for (int d = 0; d < dotCount; d++) {
+      final theta = orbitAngle + d * (math.pi * 2 / dotCount);
+      final isFront = math.sin(theta) >= 0;
+      if (isFront != frontLayer) continue;
+      final pos = project(theta);
+      canvas.drawCircle(
+        pos,
+        (isFront ? 4.2 : 2.8) * progress,
+        Paint()..color = color.withValues(alpha: (isFront ? 0.95 : 0.4) * progress),
+      );
     }
   }
 
-  // Only repaint when any animated value actually changes — avoids unnecessary redraws
   @override
-  bool shouldRepaint(_RingPainter old) =>
+  bool shouldRepaint(covariant _Orbital3DPainter old) =>
       old.progress != progress ||
       old.rotation != rotation ||
-      old.pulse != pulse;
+      old.pulse != pulse ||
+      old.frontLayer != frontLayer;
 }
 
-// Three dots that wave sequentially
 class _WaveDots extends StatefulWidget {
   const _WaveDots();
 
@@ -367,8 +492,9 @@ class _WaveDotsState extends State<_WaveDots>
   void initState() {
     super.initState();
     _c = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1000))
-      ..repeat();
+      vsync: this,
+      duration: const Duration(milliseconds: 1000),
+    )..repeat();
   }
 
   @override
@@ -383,11 +509,9 @@ class _WaveDotsState extends State<_WaveDots>
       animation: _c,
       builder: (_, __) => Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: List.generate(3, (i) {
           final phase = i / 3.0;
           final t = (_c.value + phase) % 1.0;
-          // sin wave: 0 at ends, 1 at peak
           final scale = math.sin(t * math.pi) * 0.65 + 0.35;
           return Padding(
             padding: EdgeInsets.only(right: i < 2 ? 9.0 : 0),
@@ -399,7 +523,7 @@ class _WaveDotsState extends State<_WaveDots>
                 decoration: BoxDecoration(
                   color: i == 1
                       ? AppTheme.accent
-                      : Colors.white.withValues(alpha: 0.75),
+                      : Colors.white.withValues(alpha: 0.78),
                   shape: BoxShape.circle,
                 ),
               ),

@@ -2,8 +2,8 @@
  * committee_home.dart
  *
  * Root scaffold for committee members (chairman, secretary, treasurer).
- * Hosts five tabs via IndexedStack: Dashboard, Members, Complaints,
- * Notices, and Fees. Displays the member's role as a pill badge in the AppBar.
+ * Hosts five tabs inside a FloatingGlassNavBar with theme toggle, role badge,
+ * and cross-tab navigation callbacks for Dashboard KPI tiles and quick actions.
  */
 
 import 'package:flutter/material.dart';
@@ -14,7 +14,10 @@ import 'committee_members_tab.dart';
 import 'committee_complaints_tab.dart';
 import 'committee_notices_tab.dart';
 import 'committee_maintenance_tab.dart';
+import 'add_member_page.dart';
+import 'add_notice_page.dart';
 import 'login_page.dart';
+import 'widgets/griha_widgets.dart';
 
 class CommitteeHome extends StatefulWidget {
   final MemberCredential member;
@@ -26,6 +29,10 @@ class CommitteeHome extends StatefulWidget {
 
 class _CommitteeHomeState extends State<CommitteeHome> {
   int _idx = 0;
+  final _dashboardKey = GlobalKey<CommitteeDashboardTabState>();
+  final _membersKey = GlobalKey<CommitteeMembersTabState>();
+  final _complaintsKey = GlobalKey<CommitteeComplaintsTabState>();
+  final _noticesKey = GlobalKey<CommitteeNoticesTabState>();
 
   void _logout() {
     Navigator.of(context).pushAndRemoveUntil(
@@ -39,38 +46,70 @@ class _CommitteeHomeState extends State<CommitteeHome> {
     );
   }
 
+  void _switchTab(int index, {String? complaintFilter}) {
+    setState(() => _idx = index);
+    if (index == 2 && complaintFilter != null) {
+      _complaintsKey.currentState?.setStatusFilter(complaintFilter);
+    }
+  }
+
+  Future<void> _quickAddNotice() async {
+    final added = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => AddNoticePage(issuedBy: widget.member.familyname),
+      ),
+    );
+    if (added == true) {
+      _noticesKey.currentState?.load();
+      _dashboardKey.currentState?.load();
+    }
+  }
+
+  Future<void> _quickAddFamily() async {
+    final added = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const AddMemberPage()),
+    );
+    if (added == true) {
+      _membersKey.currentState?.load();
+      _dashboardKey.currentState?.load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
     return Scaffold(
+      extendBody: true,
       appBar: AppBar(
-        flexibleSpace: Container(decoration: headerGradient),
-        title: const Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.apartment_rounded, color: Colors.white, size: 22),
-          SizedBox(width: 8),
-          Text('Griha'),
-        ]),
+        flexibleSpace: Container(decoration: g.headerDecoration),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.apartment_rounded, color: Colors.white, size: 22),
+            SizedBox(width: 8),
+            Text('Griha'),
+          ],
+        ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: Center(
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  widget.member.role.toUpperCase(),
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.8),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: g.accent.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                widget.member.role.toUpperCase(),
+                style: const TextStyle(
+                  color: Color(0xFF18083B),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.8,
                 ),
               ),
             ),
           ),
+          const ThemeToggleButton(),
           IconButton(
             icon: const Icon(Icons.logout_rounded, color: Colors.white),
             tooltip: 'Logout',
@@ -81,14 +120,20 @@ class _CommitteeHomeState extends State<CommitteeHome> {
       body: IndexedStack(
         index: _idx,
         children: [
-          CommitteeDashboardTab(member: widget.member),
-          const CommitteeMembersTab(),
-          const CommitteeComplaintsTab(),
-          CommitteeNoticesTab(member: widget.member),
+          CommitteeDashboardTab(
+            key: _dashboardKey,
+            member: widget.member,
+            onNavigateTab: _switchTab,
+            onQuickAddNotice: _quickAddNotice,
+            onQuickAddFamily: _quickAddFamily,
+          ),
+          CommitteeMembersTab(key: _membersKey),
+          CommitteeComplaintsTab(key: _complaintsKey),
+          CommitteeNoticesTab(key: _noticesKey, member: widget.member),
           const CommitteeMaintenanceTab(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: FloatingGlassNavBar(
         selectedIndex: _idx,
         onDestinationSelected: (i) => setState(() => _idx = i),
         destinations: const [

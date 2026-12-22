@@ -1,15 +1,17 @@
 /*
  * add_member_page.dart
  *
- * Two-step form for registering a new household. Step 0 captures the house
- * number, family name, and login password. Step 1 optionally adds individual
- * family members (name, age, gender, contact). Members can be skipped entirely.
- * Uses a simple _step integer as a local state machine to switch between steps.
+ * Two-step form for registering a new household and its family members.
+ * Uses a smooth 3D AnimatedSwitcher perspective transition between steps,
+ * Entrance3D animations for dynamically added member rows, proper controller
+ * disposal on row removal, and a 3D confirmation dialog on save.
  */
 
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'api_service.dart';
 import 'theme.dart';
+import 'widgets/griha_widgets.dart';
 
 class AddMemberPage extends StatefulWidget {
   const AddMemberPage({super.key});
@@ -32,7 +34,9 @@ class _AddMemberPageState extends State<AddMemberPage> {
     _houseCtrl.dispose();
     _familyCtrl.dispose();
     _passCtrl.dispose();
-    for (final f in _forms) { f.dispose(); }
+    for (final f in _forms) {
+      f.dispose();
+    }
     super.dispose();
   }
 
@@ -42,7 +46,8 @@ class _AddMemberPageState extends State<AddMemberPage> {
     final pass = _passCtrl.text.trim();
     if (houseno.isEmpty || family.isEmpty || pass.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please fill in all fields')));
+        const SnackBar(content: Text('Please fill in all fields')),
+      );
       return;
     }
     setState(() => _saving = true);
@@ -57,13 +62,17 @@ class _AddMemberPageState extends State<AddMemberPage> {
         _houseno = houseno;
         _step = 1;
         _saving = false;
-        _forms.add(_FamilyForm());
+        if (_forms.isEmpty) _forms.add(_FamilyForm());
       });
     } catch (e) {
       setState(() => _saving = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$e'), backgroundColor: AppTheme.danger));
+          SnackBar(
+            content: Text('$e'),
+            backgroundColor: context.griha.danger,
+          ),
+        );
       }
     }
   }
@@ -84,156 +93,205 @@ class _AddMemberPageState extends State<AddMemberPage> {
         added++;
       } catch (_) {}
     }
+    if (!mounted) return;
     setState(() => _saving = false);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(added > 0
-            ? 'Family added with $added member${added == 1 ? '' : 's'}!'
-            : 'House added. No members added.'),
-        backgroundColor: AppTheme.success,
-      ));
-      Navigator.of(context).pop(true);
-    }
+    await show3DSuccessDialog(
+      context,
+      title: 'Household Registered',
+      subtitle: added > 0
+          ? '$_houseno added with $added member${added == 1 ? '' : 's'}.'
+          : '$_houseno added to directory.',
+    );
+    if (mounted) Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
     return Scaffold(
       appBar: AppBar(
         title: Text(_step == 0 ? 'Add New Family' : 'Add Members'),
-        flexibleSpace: Container(decoration: headerGradient),
+        flexibleSpace: Container(decoration: g.headerDecoration),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
           onPressed: () => _step == 1
               ? setState(() => _step = 0)
               : Navigator.of(context).pop(),
         ),
+        actions: const [ThemeToggleButton()],
       ),
-      body: _step == 0 ? _buildStep0() : _buildStep1(),
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 420),
+        transitionBuilder: (child, anim) {
+          final rot = Tween<double>(begin: math.pi / 8, end: 0).animate(anim);
+          return AnimatedBuilder(
+            animation: anim,
+            builder: (_, c) => Opacity(
+              opacity: anim.value,
+              child: Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.001)
+                  ..rotateY(rot.value),
+                child: c,
+              ),
+            ),
+            child: child,
+          );
+        },
+        child: _step == 0
+            ? KeyedSubtree(key: const ValueKey(0), child: _buildStep0())
+            : KeyedSubtree(key: const ValueKey(1), child: _buildStep1()),
+      ),
     );
   }
 
   Widget _buildStep0() {
+    final g = context.griha;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
-      child: Column(children: [
-        const _StepBar(current: 0),
-        const SizedBox(height: 28),
-        TextField(
-          controller: _houseCtrl,
-          textCapitalization: TextCapitalization.characters,
-          decoration: const InputDecoration(
-            labelText: 'House Number',
-            hintText: 'e.g. A101',
-            prefixIcon: Icon(Icons.home_rounded, color: AppTheme.primary),
+      child: Column(
+        children: [
+          const _StepBar(current: 0),
+          const SizedBox(height: 26),
+          TextField(
+            controller: _houseCtrl,
+            textCapitalization: TextCapitalization.characters,
+            decoration: InputDecoration(
+              labelText: 'House Number',
+              hintText: 'e.g. A101',
+              prefixIcon: Icon(Icons.home_rounded, color: g.primary),
+            ),
           ),
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _familyCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Family Name',
-            hintText: 'e.g. Sharma Family',
-            prefixIcon:
-                Icon(Icons.family_restroom_rounded, color: AppTheme.primary),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _familyCtrl,
+            decoration: InputDecoration(
+              labelText: 'Family Name',
+              hintText: 'e.g. Sharma Family',
+              prefixIcon: Icon(Icons.family_restroom_rounded, color: g.primary),
+            ),
           ),
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _passCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Login Password',
-            hintText: 'Password for this family to login',
-            prefixIcon: Icon(Icons.lock_rounded, color: AppTheme.primary),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _passCtrl,
+            decoration: InputDecoration(
+              labelText: 'Login Password',
+              hintText: 'Password for this family to login',
+              prefixIcon: Icon(Icons.lock_rounded, color: g.primary),
+            ),
           ),
-        ),
-        const SizedBox(height: 32),
-        SizedBox(
-          width: double.infinity,
-          height: 52,
-          child: ElevatedButton(
-            onPressed: _saving ? null : _submitHouse,
-            child: _saving
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child:
-                        CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                : const Text('Next: Add Members'),
+          const SizedBox(height: 30),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: ElevatedButton.icon(
+              onPressed: _saving ? null : _submitHouse,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Icon(Icons.arrow_forward_rounded),
+              label: const Text('Next: Add Members'),
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 
   Widget _buildStep1() {
-    return Column(children: [
-      const Padding(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, 0),
-        child: _StepBar(current: 1),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('House: $_houseno',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, color: AppTheme.textPrimary)),
-              const Text('Add family members (optional)',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-            ]),
-          ),
-          TextButton.icon(
-            onPressed: () => setState(() => _forms.add(_FamilyForm())),
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('Add'),
-          ),
-        ]),
-      ),
-      Expanded(
-        child: ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: _forms.length,
-          itemBuilder: (_, i) => _FamilyFormWidget(
-            form: _forms[i],
-            index: i + 1,
-            onRemove: _forms.length > 1
-                ? () => setState(() => _forms.removeAt(i))
-                : null,
+    final g = context.griha;
+    return Column(
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, 0),
+          child: _StepBar(current: 1),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'House: $_houseno',
+                      style: AppTheme.tabular(
+                        TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: g.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      'Add family members (optional)',
+                      style: TextStyle(fontSize: 12, color: g.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => setState(() => _forms.add(_FamilyForm())),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Add Row'),
+              ),
+            ],
           ),
         ),
-      ),
-      Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(children: [
-          Expanded(
-            child: OutlinedButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: _forms.length,
+            itemBuilder: (_, i) => Entrance3D(
+              index: i,
+              child: _FamilyFormWidget(
+                form: _forms[i],
+                index: i + 1,
+                onRemove: _forms.length > 1
+                    ? () => setState(() => _forms.removeAt(i).dispose())
+                    : null,
               ),
-              child: const Text('Skip'),
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: ElevatedButton(
-              onPressed: _saving ? null : _submitMembers,
-              child: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2))
-                  : const Text('Save All'),
-            ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('Skip'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: _saving ? null : _submitMembers,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Text('Save All'),
+                ),
+              ),
+            ],
           ),
-        ]),
-      ),
-    ]);
+        ),
+      ],
+    );
   }
 }
 
@@ -243,15 +301,34 @@ class _StepBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(children: [
-      _StepDot(label: '1', text: 'House Info', active: current == 0, done: current > 0),
-      Expanded(
-        child: Container(
-            height: 2,
-            color: current > 0 ? AppTheme.primary : Colors.grey[300]),
-      ),
-      _StepDot(label: '2', text: 'Members', active: current == 1, done: false),
-    ]);
+    final g = context.griha;
+    return Row(
+      children: [
+        _StepDot(
+          label: '1',
+          text: 'House Info',
+          active: current == 0,
+          done: current > 0,
+        ),
+        Expanded(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            height: 3,
+            margin: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: current > 0 ? g.primary : g.divider,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ),
+        _StepDot(
+          label: '2',
+          text: 'Members',
+          active: current == 1,
+          done: false,
+        ),
+      ],
+    );
   }
 }
 
@@ -260,40 +337,53 @@ class _StepDot extends StatelessWidget {
   final String text;
   final bool active;
   final bool done;
-  const _StepDot(
-      {required this.label,
-      required this.text,
-      required this.active,
-      required this.done});
+  const _StepDot({
+    required this.label,
+    required this.text,
+    required this.active,
+    required this.done,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Column(children: [
-      Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          color: active || done ? AppTheme.primary : Colors.grey[200],
-          shape: BoxShape.circle,
-        ),
-        child: Center(
-          child: done
-              ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
-              : Text(label,
-                  style: TextStyle(
-                      color: active ? Colors.white : Colors.grey[500],
+    final g = context.griha;
+    return Column(
+      children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 280),
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: active || done ? g.primary : g.surfaceElevated,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: active || done ? g.primary : g.surfaceBorder,
+            ),
+          ),
+          child: Center(
+            child: done
+                ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
+                : Text(
+                    label,
+                    style: TextStyle(
+                      color: active ? Colors.white : g.textSecondary,
                       fontWeight: FontWeight.bold,
-                      fontSize: 14)),
+                      fontSize: 14,
+                    ),
+                  ),
+          ),
         ),
-      ),
-      const SizedBox(height: 4),
-      Text(text,
+        const SizedBox(height: 4),
+        Text(
+          text,
           style: TextStyle(
-              fontSize: 11,
-              color: active ? AppTheme.primary : AppTheme.textSecondary,
-              fontWeight:
-                  active ? FontWeight.w600 : FontWeight.normal)),
-    ]);
+            fontSize: 11,
+            color: active ? g.primary : g.textSecondary,
+            fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -314,8 +404,11 @@ class _FamilyFormWidget extends StatefulWidget {
   final _FamilyForm form;
   final int index;
   final VoidCallback? onRemove;
-  const _FamilyFormWidget(
-      {required this.form, required this.index, this.onRemove});
+  const _FamilyFormWidget({
+    required this.form,
+    required this.index,
+    this.onRemove,
+  });
 
   @override
   State<_FamilyFormWidget> createState() => _FamilyFormWidgetState();
@@ -324,88 +417,102 @@ class _FamilyFormWidget extends StatefulWidget {
 class _FamilyFormWidgetState extends State<_FamilyFormWidget> {
   @override
   Widget build(BuildContext context) {
+    final g = context.griha;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
+        color: g.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: g.surfaceBorder),
         boxShadow: [
-          BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05), blurRadius: 8)
+          BoxShadow(color: g.cardShadow, blurRadius: 8, offset: const Offset(0, 3)),
         ],
       ),
-      child: Column(children: [
-        Row(children: [
-          Text('Member ${widget.index}',
-              style: const TextStyle(
-                  fontWeight: FontWeight.bold, color: AppTheme.textPrimary)),
-          const Spacer(),
-          if (widget.onRemove != null)
-            GestureDetector(
-              onTap: widget.onRemove,
-              child: const Icon(Icons.remove_circle_rounded,
-                  color: AppTheme.danger, size: 22),
-            ),
-        ]),
-        const SizedBox(height: 12),
-        TextField(
-          controller: widget.form.name,
-          decoration: const InputDecoration(
-            labelText: 'Full Name',
-            isDense: true,
-            prefixIcon:
-                Icon(Icons.person_rounded, color: AppTheme.primary, size: 20),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: widget.form.age,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Age',
-                isDense: true,
-                prefixIcon:
-                    Icon(Icons.cake_rounded, color: AppTheme.primary, size: 20),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: InputDecorator(
-              decoration: const InputDecoration(
-                  labelText: 'Gender', isDense: true),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: widget.form.gender,
-                  isDense: true,
-                  items: ['Male', 'Female', 'Other']
-                      .map((g) => DropdownMenuItem(
-                          value: g,
-                          child: Text(g,
-                              style: const TextStyle(fontSize: 13))))
-                      .toList(),
-                  onChanged: (v) =>
-                      setState(() => widget.form.gender = v!),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Text(
+                'Member ${widget.index}',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: g.textPrimary,
                 ),
               ),
+              const Spacer(),
+              if (widget.onRemove != null)
+                GestureDetector(
+                  onTap: widget.onRemove,
+                  child: Icon(
+                    Icons.remove_circle_rounded,
+                    color: g.danger,
+                    size: 22,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: widget.form.name,
+            decoration: InputDecoration(
+              labelText: 'Full Name',
+              isDense: true,
+              prefixIcon: Icon(Icons.person_rounded, color: g.primary, size: 20),
             ),
           ),
-        ]),
-        const SizedBox(height: 10),
-        TextField(
-          controller: widget.form.contact,
-          keyboardType: TextInputType.phone,
-          decoration: const InputDecoration(
-            labelText: 'Contact Number',
-            isDense: true,
-            prefixIcon:
-                Icon(Icons.phone_rounded, color: AppTheme.primary, size: 20),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: widget.form.age,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Age',
+                    isDense: true,
+                    prefixIcon:
+                        Icon(Icons.cake_rounded, color: g.primary, size: 20),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: InputDecorator(
+                  decoration:
+                      const InputDecoration(labelText: 'Gender', isDense: true),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: widget.form.gender,
+                      isDense: true,
+                      items: ['Male', 'Female', 'Other']
+                          .map(
+                            (val) => DropdownMenuItem(
+                              value: val,
+                              child:
+                                  Text(val, style: const TextStyle(fontSize: 13)),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) => setState(() => widget.form.gender = v!),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-      ]),
+          const SizedBox(height: 10),
+          TextField(
+            controller: widget.form.contact,
+            keyboardType: TextInputType.phone,
+            decoration: InputDecoration(
+              labelText: 'Contact Number',
+              isDense: true,
+              prefixIcon: Icon(Icons.phone_rounded, color: g.primary, size: 20),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
