@@ -57,6 +57,7 @@ def create_access_token(
     houseno: str,
     role: str,
     familyname: str,
+    society_id: str = "DEFAULT",
     expires_minutes: int = TOKEN_EXPIRE_MINUTES,
 ) -> str:
     """Generate a signed HS256 JWT for an authenticated society user."""
@@ -65,6 +66,7 @@ def create_access_token(
         "sub": houseno,
         "role": role,
         "familyname": familyname,
+        "society_id": society_id,
         "iat": now,
         "exp": now + timedelta(minutes=expires_minutes),
     }

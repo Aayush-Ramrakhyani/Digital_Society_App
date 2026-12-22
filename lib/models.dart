@@ -12,12 +12,14 @@ class MemberCredential {
   final String familyname;
   final String role;
   final bool mustChangePassword;
+  final String societyId;
 
   const MemberCredential({
     required this.houseno,
     required this.familyname,
     required this.role,
     this.mustChangePassword = false,
+    this.societyId = 'DEFAULT',
   });
 
   factory MemberCredential.fromJson(Map<String, dynamic> j) => MemberCredential(
@@ -26,6 +28,7 @@ class MemberCredential {
         role: j['role'] ?? 'member',
         mustChangePassword: j['must_change_password'] == true ||
             j['must_change_password'] == 1,
+        societyId: j['society_id'] ?? 'DEFAULT',
       );
 
   Map<String, dynamic> toJson() => {
@@ -33,6 +36,7 @@ class MemberCredential {
         'familyname': familyname,
         'role': role,
         'must_change_password': mustChangePassword,
+        'society_id': societyId,
       };
 
   bool get isCommittee =>
@@ -119,6 +123,7 @@ class Complaint {
   String? finishDate;
   String? action;
   String? feedback;
+  String? photoUrl;
 
   Complaint({
     this.id,
@@ -130,6 +135,7 @@ class Complaint {
     this.finishDate,
     this.action,
     this.feedback,
+    this.photoUrl,
   });
 
   factory Complaint.fromJson(Map<String, dynamic> j) => Complaint(
@@ -142,6 +148,7 @@ class Complaint {
         finishDate: j['finish_date'] as String?,
         action: j['action'] as String?,
         feedback: j['feedback'] as String?,
+        photoUrl: j['photo_url'] as String?,
       );
 }
 
@@ -421,5 +428,121 @@ class EmergencyContact {
         phone: j['phone'] ?? '',
         availableHours: j['available_hours'] ?? '24x7',
         isEmergency: j['is_emergency'] == true || j['is_emergency'] == 1,
+      );
+}
+
+class SocietyInfo {
+  final String id;
+  final String name;
+  final String city;
+  final String createdAt;
+
+  const SocietyInfo({
+    required this.id,
+    required this.name,
+    required this.city,
+    required this.createdAt,
+  });
+
+  factory SocietyInfo.fromJson(Map<String, dynamic> j) => SocietyInfo(
+        id: j['id'] ?? 'DEFAULT',
+        name: j['name'] ?? '',
+        city: j['city'] ?? '',
+        createdAt: j['created_at'] ?? '',
+      );
+}
+
+class SocietyPoll {
+  final int id;
+  final String question;
+  final List<String> options;
+  final List<int> counts;
+  final int totalVotes;
+  final int? myVote;
+  final String closesOn;
+  final String createdBy;
+  final String createdAt;
+  final bool isClosed;
+
+  const SocietyPoll({
+    required this.id,
+    required this.question,
+    required this.options,
+    required this.counts,
+    required this.totalVotes,
+    this.myVote,
+    required this.closesOn,
+    required this.createdBy,
+    required this.createdAt,
+    required this.isClosed,
+  });
+
+  factory SocietyPoll.fromJson(Map<String, dynamic> j) => SocietyPoll(
+        id: j['id'] as int? ?? 0,
+        question: j['question'] ?? '',
+        options: (j['options'] as List? ?? []).map((e) => '$e').toList(),
+        counts: (j['counts'] as List? ?? [])
+            .map((e) => (e as num).toInt())
+            .toList(),
+        totalVotes: (j['total_votes'] as num? ?? 0).toInt(),
+        myVote: j['my_vote'] as int?,
+        closesOn: j['closes_on'] ?? '',
+        createdBy: j['created_by'] ?? '',
+        createdAt: j['created_at'] ?? '',
+        isClosed: j['is_closed'] == true || j['is_closed'] == 1,
+      );
+}
+
+class Amenity {
+  final int id;
+  final String name;
+  final String location;
+  final String bookingNote;
+
+  const Amenity({
+    required this.id,
+    required this.name,
+    required this.location,
+    required this.bookingNote,
+  });
+
+  factory Amenity.fromJson(Map<String, dynamic> j) => Amenity(
+        id: j['id'] as int? ?? 0,
+        name: j['name'] ?? '',
+        location: j['location'] ?? '',
+        bookingNote: j['booking_note'] ?? '',
+      );
+}
+
+class AmenityBooking {
+  final int id;
+  final int amenityId;
+  final String amenityName;
+  final String houseno;
+  final String bookingDate;
+  final String timeSlot;
+  final String purpose;
+  final String status;
+
+  const AmenityBooking({
+    required this.id,
+    required this.amenityId,
+    required this.amenityName,
+    required this.houseno,
+    required this.bookingDate,
+    required this.timeSlot,
+    required this.purpose,
+    required this.status,
+  });
+
+  factory AmenityBooking.fromJson(Map<String, dynamic> j) => AmenityBooking(
+        id: j['id'] as int? ?? 0,
+        amenityId: j['amenity_id'] as int? ?? 0,
+        amenityName: j['amenity_name'] ?? '',
+        houseno: j['houseno'] ?? '',
+        bookingDate: j['booking_date'] ?? '',
+        timeSlot: j['time_slot'] ?? '',
+        purpose: j['purpose'] ?? '',
+        status: j['status'] ?? 'Confirmed',
       );
 }

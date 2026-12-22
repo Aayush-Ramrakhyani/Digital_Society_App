@@ -14,6 +14,7 @@ import 'notices_tab.dart';
 import 'complaints_tab.dart';
 import 'member_dues_tab.dart';
 import 'gate_directory_tab.dart';
+import 'community_hub_tab.dart';
 import 'profile_tab.dart';
 import 'add_complaint_page.dart';
 import 'login_page.dart';
@@ -102,6 +103,17 @@ class _MemberHomeState extends State<MemberHome> {
             ),
           ),
           const ThemeToggleButton(),
+          IconButton(
+            icon: const Icon(Icons.how_to_vote_rounded, color: Colors.white),
+            tooltip: 'Polls & Amenities',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => CommunityHubPage(member: widget.member),
+                ),
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.key_rounded, color: Colors.white),
             tooltip: 'Change Password',

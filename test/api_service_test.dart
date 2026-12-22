@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -276,5 +277,96 @@ void main() {
 
     final contacts = await ApiService.getContacts();
     expect(contacts.single.isEmergency, isTrue);
+  });
+
+  test('offline notices cache fallback, polls, bookings, and photo upload work',
+      () async {
+    bool serverDown = false;
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (serverDown) {
+          throw http.ClientException('Connection refused');
+        }
+        if (req.url.path == '/notices' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 1,
+                'head': 'Cached Notice',
+                'content': 'Stored offline',
+                'date': '2026-12-22',
+                'issue_by': 'Secretary',
+              }
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/complaints/3/photo' && req.method == 'POST') {
+          return http.Response(
+            jsonEncode({'photo_url': '/uploads/complaint_3_abc.png'}),
+            200,
+          );
+        }
+        if (req.url.path == '/polls' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 10,
+                'question': 'Solar roof?',
+                'options': ['Yes', 'No'],
+                'counts': [4, 1],
+                'total_votes': 5,
+                'my_vote': 0,
+                'closes_on': '',
+                'created_by': 'Chairman',
+                'created_at': '2026-12-22',
+                'is_closed': false,
+              }
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/amenities' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 1,
+                'name': 'Clubhouse Hall',
+                'location': 'Wing A',
+                'booking_note': '',
+              }
+            ]),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    // Fetch online -> caches notices
+    final onlineNotices = await ApiService.getNotices();
+    expect(onlineNotices.single.head, 'Cached Notice');
+    expect(ApiService.lastNoticesFromCache, isFalse);
+
+    // Simulate network outage -> serves cached notices
+    serverDown = true;
+    final offlineNotices = await ApiService.getNotices();
+    expect(offlineNotices.single.head, 'Cached Notice');
+    expect(ApiService.lastNoticesFromCache, isTrue);
+
+    serverDown = false;
+    final url = await ApiService.uploadComplaintPhoto(
+      3,
+      Uint8List.fromList([1, 2, 3, 4]),
+      'leak.png',
+    );
+    expect(url, '/uploads/complaint_3_abc.png');
+
+    final polls = await ApiService.getPolls();
+    expect(polls.single.question, 'Solar roof?');
+    expect(polls.single.myVote, 0);
+
+    final amenities = await ApiService.getAmenities();
+    expect(amenities.single.name, 'Clubhouse Hall');
   });
 }

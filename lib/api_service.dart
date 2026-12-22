@@ -53,6 +53,8 @@ class ApiService {
 
   static String? get authToken => _authToken;
   static MemberCredential? get currentUser => _currentUser;
+  static bool lastNoticesFromCache = false;
+  static bool lastContactsFromCache = false;
 
   /// Invoked when an authenticated request returns HTTP 401.
   static VoidCallback? onSessionExpired;
@@ -317,6 +319,7 @@ class ApiService {
         familyname: _currentUser!.familyname,
         role: _currentUser!.role,
         mustChangePassword: false,
+        societyId: _currentUser!.societyId,
       );
       await _persistSession(_authToken!, updated);
     }
@@ -360,12 +363,46 @@ class ApiService {
   static Future<void> deleteFamilyMember(int id) =>
       _delete('/family_members/$id');
 
-  // ── Notices ────────────────────────────────────────────────────────────────
+  // ── Notices (with offline cache fallback) ──────────────────────────────────
 
-  static Future<List<Notice>> getNotices() => _get(
-        '/notices',
-        (d) => (d as List).map((e) => Notice.fromJson(e)).toList(),
-      );
+  static String _cacheKey(String suffix) =>
+      'griha_cache_${suffix}_${_currentUser?.societyId ?? 'DEFAULT'}';
+
+  static Future<void> _saveCache(String key, dynamic data) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, jsonEncode(data));
+    } catch (_) {}
+  }
+
+  static Future<List<dynamic>?> _readCacheList(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(key);
+      if (raw == null || raw.isEmpty) return null;
+      return jsonDecode(raw) as List<dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<List<Notice>> getNotices() async {
+    try {
+      final list = await _get('/notices', (d) => d as List<dynamic>);
+      lastNoticesFromCache = false;
+      await _saveCache(_cacheKey('notices'), list);
+      return list.map((e) => Notice.fromJson(e)).toList();
+    } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        final cached = await _readCacheList(_cacheKey('notices'));
+        if (cached != null) {
+          lastNoticesFromCache = true;
+          return cached.map((e) => Notice.fromJson(e)).toList();
+        }
+      }
+      rethrow;
+    }
+  }
 
   static Future<void> addNotice(Map<String, dynamic> data) =>
       _post('/notices', data);
@@ -375,7 +412,7 @@ class ApiService {
 
   static Future<void> deleteNotice(int id) => _delete('/notices/$id');
 
-  // ── Complaints ─────────────────────────────────────────────────────────────
+  // ── Complaints & Photo Attachments ─────────────────────────────────────────
 
   static Future<List<Complaint>> getComplaints() => _get(
         '/complaints',
@@ -387,8 +424,38 @@ class ApiService {
         (d) => (d as List).map((e) => Complaint.fromJson(e)).toList(),
       );
 
-  static Future<void> addComplaint(Map<String, dynamic> data) =>
-      _post('/complaints', data);
+  static Future<int?> addComplaint(Map<String, dynamic> data) async {
+    final res = await _post('/complaints', data);
+    return res['id'] as int?;
+  }
+
+  static Future<String> uploadComplaintPhoto(
+    int complaintId,
+    Uint8List bytes,
+    String filename,
+  ) async {
+    final req = http.MultipartRequest(
+      'POST',
+      Uri.parse('$_baseUrl/complaints/$complaintId/photo'),
+    );
+    if (_authToken != null) {
+      req.headers['Authorization'] = 'Bearer $_authToken';
+    }
+    req.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: filename),
+    );
+    final streamed = await _client.send(req).timeout(requestTimeout);
+    final res = await http.Response.fromStream(streamed);
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+      return decoded['photo_url'] as String;
+    }
+    throw ApiException(
+      _extractError(res, 'Photo upload failed (${res.statusCode})'),
+      statusCode: res.statusCode,
+      isUnauthorized: res.statusCode == 401,
+    );
+  }
 
   static Future<void> updateComplaint(int id, Map<String, dynamic> data) =>
       _put('/complaints/$id', data);
@@ -513,15 +580,75 @@ class ApiService {
 
   static Future<void> deleteVehicle(int id) => _delete('/vehicles/$id');
 
-  static Future<List<EmergencyContact>> getContacts() => _get(
-        '/contacts',
-        (d) => (d as List).map((e) => EmergencyContact.fromJson(e)).toList(),
-      );
+  static Future<List<EmergencyContact>> getContacts() async {
+    try {
+      final list = await _get('/contacts', (d) => d as List<dynamic>);
+      lastContactsFromCache = false;
+      await _saveCache(_cacheKey('contacts'), list);
+      return list.map((e) => EmergencyContact.fromJson(e)).toList();
+    } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        final cached = await _readCacheList(_cacheKey('contacts'));
+        if (cached != null) {
+          lastContactsFromCache = true;
+          return cached.map((e) => EmergencyContact.fromJson(e)).toList();
+        }
+      }
+      rethrow;
+    }
+  }
 
   static Future<void> addContact(Map<String, dynamic> data) =>
       _post('/contacts', data);
 
   static Future<void> deleteContact(int id) => _delete('/contacts/$id');
+
+  // ── Multi-Society, Polls, Amenities & Ops Backup ───────────────────────────
+
+  static Future<List<SocietyInfo>> getSocieties() => _get(
+        '/societies',
+        (d) => (d as List).map((e) => SocietyInfo.fromJson(e)).toList(),
+      );
+
+  static Future<void> createSociety(Map<String, dynamic> data) =>
+      _post('/societies', data);
+
+  static Future<List<SocietyPoll>> getPolls() => _get(
+        '/polls',
+        (d) => (d as List).map((e) => SocietyPoll.fromJson(e)).toList(),
+      );
+
+  static Future<void> createPoll(Map<String, dynamic> data) =>
+      _post('/polls', data);
+
+  static Future<void> castVote(int pollId, int optionIndex) =>
+      _post('/polls/$pollId/vote', {'option_index': optionIndex});
+
+  static Future<void> closePoll(int pollId) => _put('/polls/$pollId/close', {});
+
+  static Future<void> deletePoll(int pollId) => _delete('/polls/$pollId');
+
+  static Future<List<Amenity>> getAmenities() => _get(
+        '/amenities',
+        (d) => (d as List).map((e) => Amenity.fromJson(e)).toList(),
+      );
+
+  static Future<void> createAmenity(Map<String, dynamic> data) =>
+      _post('/amenities', data);
+
+  static Future<List<AmenityBooking>> getBookings() => _get(
+        '/bookings',
+        (d) => (d as List).map((e) => AmenityBooking.fromJson(e)).toList(),
+      );
+
+  static Future<void> createBooking(Map<String, dynamic> data) =>
+      _post('/bookings', data);
+
+  static Future<void> cancelBooking(int bookingId) =>
+      _delete('/bookings/$bookingId');
+
+  static Future<Map<String, dynamic>> createBackup() =>
+      _post('/admin/backup', {});
 
   // ── Stats ──────────────────────────────────────────────────────────────────
 

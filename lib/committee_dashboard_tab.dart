@@ -9,6 +9,7 @@
 
 import 'package:flutter/material.dart';
 import 'api_service.dart';
+import 'community_hub_tab.dart';
 import 'gate_directory_tab.dart';
 import 'models.dart';
 import 'theme.dart';
@@ -220,6 +221,44 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                       builder: (_) => GateDirectoryPage(member: widget.member),
                     ),
                   ),
+                ),
+                const SizedBox(width: 8),
+                _QuickActionPill(
+                  icon: Icons.how_to_vote_rounded,
+                  label: 'Polls & Booking',
+                  color: g.primary,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CommunityHubPage(member: widget.member),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _QuickActionPill(
+                  icon: Icons.backup_rounded,
+                  label: 'DB Backup',
+                  color: g.info,
+                  onTap: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    try {
+                      final b = await ApiService.createBackup();
+                      if (!context.mounted) return;
+                      final kb = ((b['size_bytes'] as num? ?? 0) / 1024)
+                          .toStringAsFixed(1);
+                      show3DSuccessDialog(
+                        context,
+                        title: 'Backup Created',
+                        subtitle: '${b['filename']} ($kb KB)',
+                      );
+                    } catch (e) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(ApiService.friendlyError(e)),
+                          backgroundColor: g.danger,
+                        ),
+                      );
+                    }
+                  },
                 ),
               ],
             ),

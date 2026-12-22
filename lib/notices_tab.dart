@@ -125,6 +125,22 @@ class _NoticesTabState extends State<NoticesTab> {
                 )
               : null,
         ),
+        if (!_loading && ApiService.lastNoticesFromCache && _error == null)
+          Container(
+            width: double.infinity,
+            color: g.warningBg,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: Row(
+              children: [
+                Icon(Icons.offline_bolt_rounded, size: 15, color: g.warningFg),
+                const SizedBox(width: 6),
+                Text(
+                  'Offline mode · showing cached notices',
+                  style: TextStyle(fontSize: 11.5, color: g.warningFg),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: _loading
               ? const GrihaShimmerList(itemCount: 4, cardHeight: 124)

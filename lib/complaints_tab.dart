@@ -166,6 +166,19 @@ class ComplaintsTabState extends State<ComplaintsTab> {
                   height: 1.55,
                 ),
               ),
+              if (c.photoUrl != null && c.photoUrl!.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.network(
+                    '${ApiService.baseUrl}${c.photoUrl}',
+                    height: 160,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                ),
+              ],
               const SizedBox(height: 20),
               Text(
                 'Resolution Timeline',
@@ -442,6 +455,16 @@ class _ComplaintCard extends StatelessWidget {
                       style: AppTheme.tabular(
                         TextStyle(fontSize: 12, color: g.success),
                       ),
+                    ),
+                  ],
+                  if (complaint.photoUrl != null &&
+                      complaint.photoUrl!.isNotEmpty) ...[
+                    const SizedBox(width: 10),
+                    Icon(Icons.photo_camera_rounded, size: 13, color: g.info),
+                    const SizedBox(width: 3),
+                    Text(
+                      'Photo',
+                      style: TextStyle(fontSize: 11.5, color: g.info),
                     ),
                   ],
                   const Spacer(),

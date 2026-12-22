@@ -2,14 +2,17 @@
  * add_complaint_page.dart
  *
  * Form page for residents to file a new complaint. Includes quick category
- * chips, high-contrast guidance banner, clean multiline input layout, and a
- * 3D confirmation dialog upon submission.
+ * chips, high-contrast guidance banner, optional image photo attachment via
+ * multipart upload, and a 3D confirmation dialog upon submission.
  */
 
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'api_service.dart';
 import 'theme.dart';
+import 'utils/file_bytes_stub.dart'
+    if (dart.library.io) 'utils/file_bytes_io.dart';
 import 'widgets/griha_widgets.dart';
 
 class AddComplaintPage extends StatefulWidget {
@@ -23,8 +26,11 @@ class AddComplaintPage extends StatefulWidget {
 class _AddComplaintPageState extends State<AddComplaintPage> {
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
+  final _photoPathCtrl = TextEditingController();
   bool _loading = false;
   String? _selectedCategory;
+  Uint8List? _photoBytes;
+  String? _photoFilename;
 
   static const _categories = [
     'Water Supply',
@@ -39,7 +45,26 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
   void dispose() {
     _titleCtrl.dispose();
     _descCtrl.dispose();
+    _photoPathCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadPhotoFromPath() async {
+    final path = _photoPathCtrl.text.trim();
+    if (path.isEmpty) return;
+    final bytes = await readLocalFileBytes(path);
+    if (!mounted) return;
+    if (bytes == null || bytes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('File not found or unreadable')),
+      );
+      return;
+    }
+    final name = path.split(RegExp(r'[/\\]')).last;
+    setState(() {
+      _photoBytes = bytes;
+      _photoFilename = name.isEmpty ? 'complaint.png' : name;
+    });
   }
 
   Future<void> _submit() async {
@@ -53,13 +78,22 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
     }
     setState(() => _loading = true);
     try {
-      await ApiService.addComplaint({
+      final complaintId = await ApiService.addComplaint({
         'houseno': widget.houseno,
         'title': title,
         'description': desc,
         'date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
         'status': 'Pending',
       });
+      if (complaintId != null &&
+          _photoBytes != null &&
+          _photoFilename != null) {
+        await ApiService.uploadComplaintPhoto(
+          complaintId,
+          _photoBytes!,
+          _photoFilename!,
+        );
+      }
       if (!mounted) return;
       await show3DSuccessDialog(
         context,
@@ -73,7 +107,7 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
       setState(() => _loading = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Failed: $e'),
+          content: Text('Failed: ${ApiService.friendlyError(e)}'),
           backgroundColor: context.griha.danger,
         ),
       );
@@ -165,7 +199,7 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
             const SizedBox(height: 16),
             TextField(
               controller: _descCtrl,
-              maxLines: 6,
+              maxLines: 5,
               textAlignVertical: TextAlignVertical.top,
               decoration: const InputDecoration(
                 labelText: 'Description',
@@ -173,6 +207,60 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
                 alignLabelWithHint: true,
               ),
             ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _photoPathCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Photo File Path (optional)',
+                      hintText: 'e.g. /storage/.../leak.jpg',
+                      prefixIcon:
+                          Icon(Icons.attach_file_rounded, color: g.primary),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: _loadPhotoFromPath,
+                  child: const Text('Attach'),
+                ),
+              ],
+            ),
+            if (_photoBytes != null) ...[
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Stack(
+                  children: [
+                    Image.memory(
+                      _photoBytes!,
+                      height: 140,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                    ),
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: CircleAvatar(
+                        radius: 14,
+                        backgroundColor: Colors.black54,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(Icons.close_rounded,
+                              size: 16, color: Colors.white),
+                          onPressed: () => setState(() {
+                            _photoBytes = null;
+                            _photoFilename = null;
+                          }),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 28),
             SizedBox(
               width: double.infinity,

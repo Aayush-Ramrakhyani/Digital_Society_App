@@ -4,6 +4,8 @@ backend/*.db
 backend/*.db-shm
 backend/*.db-wal
 backend/.env
+backend/uploads/
+backend/backups/
 .env
 .pytest_cache/
 

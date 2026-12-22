@@ -2,14 +2,16 @@ from contextlib import contextmanager
 import csv
 from datetime import datetime
 import io
+import json
 import os
 import secrets
 import sqlite3
 from typing import List, Optional
+import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
@@ -51,6 +53,10 @@ else:
     )
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "society.db")
+UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
+BACKUP_DIR = os.path.join(os.path.dirname(__file__), "backups")
+ALLOWED_PHOTO_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 MONTH_NAMES = [
@@ -111,13 +117,21 @@ def _sync_total_members(conn: sqlite3.Connection, houseno: str) -> None:
 def init_db() -> None:
     with db_session() as conn:
         conn.executescript("""
+            CREATE TABLE IF NOT EXISTS societies (
+                id         TEXT PRIMARY KEY,
+                name       TEXT NOT NULL,
+                city       TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS members (
                 houseno              TEXT PRIMARY KEY,
                 familyname           TEXT NOT NULL,
                 totalmembers         INTEGER DEFAULT 0,
                 password             TEXT NOT NULL,
                 role                 TEXT DEFAULT 'member',
-                must_change_password INTEGER DEFAULT 0
+                must_change_password INTEGER DEFAULT 0,
+                society_id           TEXT NOT NULL DEFAULT 'DEFAULT'
             );
 
             CREATE TABLE IF NOT EXISTS family_details (
@@ -140,15 +154,18 @@ def init_db() -> None:
                 finish_date TEXT,
                 action      TEXT,
                 feedback    TEXT,
+                photo_url   TEXT,
+                society_id  TEXT NOT NULL DEFAULT 'DEFAULT',
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS notices (
-                id       INTEGER PRIMARY KEY AUTOINCREMENT,
-                head     TEXT NOT NULL,
-                content  TEXT NOT NULL,
-                date     TEXT NOT NULL,
-                issue_by TEXT NOT NULL
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                head       TEXT NOT NULL,
+                content    TEXT NOT NULL,
+                date       TEXT NOT NULL,
+                issue_by   TEXT NOT NULL,
+                society_id TEXT NOT NULL DEFAULT 'DEFAULT'
             );
 
             CREATE TABLE IF NOT EXISTS maintenance (
@@ -162,6 +179,7 @@ def init_db() -> None:
                 paid_date      TEXT,
                 transaction_id TEXT,
                 payment_note   TEXT,
+                society_id     TEXT NOT NULL DEFAULT 'DEFAULT',
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
 
@@ -183,7 +201,8 @@ def init_db() -> None:
                 date        TEXT NOT NULL,
                 paid_to     TEXT DEFAULT '',
                 notes       TEXT DEFAULT '',
-                recorded_by TEXT NOT NULL
+                recorded_by TEXT NOT NULL,
+                society_id  TEXT NOT NULL DEFAULT 'DEFAULT'
             );
 
             CREATE TABLE IF NOT EXISTS visitors (
@@ -198,6 +217,7 @@ def init_db() -> None:
                 entry_time   TEXT,
                 exit_time    TEXT,
                 logged_by    TEXT NOT NULL,
+                society_id   TEXT NOT NULL DEFAULT 'DEFAULT',
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
 
@@ -208,6 +228,7 @@ def init_db() -> None:
                 vehicle_type TEXT NOT NULL DEFAULT '4-Wheeler',
                 model        TEXT DEFAULT '',
                 parking_slot TEXT DEFAULT '',
+                society_id   TEXT NOT NULL DEFAULT 'DEFAULT',
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
 
@@ -217,9 +238,74 @@ def init_db() -> None:
                 role_label      TEXT NOT NULL,
                 phone           TEXT NOT NULL,
                 available_hours TEXT DEFAULT '24x7',
-                is_emergency    INTEGER DEFAULT 0
+                is_emergency    INTEGER DEFAULT 0,
+                society_id      TEXT NOT NULL DEFAULT 'DEFAULT'
+            );
+
+            CREATE TABLE IF NOT EXISTS polls (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id   TEXT NOT NULL DEFAULT 'DEFAULT',
+                question     TEXT NOT NULL,
+                options_json TEXT NOT NULL,
+                closes_on    TEXT DEFAULT '',
+                created_by   TEXT NOT NULL,
+                created_at   TEXT NOT NULL,
+                is_closed    INTEGER DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS poll_votes (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                poll_id      INTEGER NOT NULL,
+                houseno      TEXT NOT NULL,
+                option_index INTEGER NOT NULL,
+                voted_at     TEXT NOT NULL,
+                FOREIGN KEY (poll_id) REFERENCES polls(id) ON DELETE CASCADE,
+                UNIQUE(poll_id, houseno)
+            );
+
+            CREATE TABLE IF NOT EXISTS amenities (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id       TEXT NOT NULL DEFAULT 'DEFAULT',
+                name             TEXT NOT NULL,
+                location         TEXT DEFAULT '',
+                booking_note     TEXT DEFAULT '',
+                requires_approval INTEGER DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS bookings (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id   TEXT NOT NULL DEFAULT 'DEFAULT',
+                amenity_id   INTEGER NOT NULL,
+                houseno      TEXT NOT NULL,
+                booking_date TEXT NOT NULL,
+                time_slot    TEXT NOT NULL,
+                purpose      TEXT DEFAULT '',
+                status       TEXT NOT NULL DEFAULT 'Confirmed',
+                created_at   TEXT NOT NULL,
+                FOREIGN KEY (amenity_id) REFERENCES amenities(id) ON DELETE CASCADE,
+                FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
         """)
+
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO societies (id, name, city, created_at)
+            VALUES ('DEFAULT', 'Griha Society', 'Ahmedabad', ?)
+            """,
+            (_today_iso(),),
+        )
+
+        if conn.execute("SELECT COUNT(*) FROM amenities").fetchone()[0] == 0:
+            conn.executemany(
+                """
+                INSERT INTO amenities (society_id, name, location, booking_note, requires_approval)
+                VALUES ('DEFAULT', ?, ?, ?, 0)
+                """,
+                [
+                    ("Clubhouse Hall", "Ground Floor, Wing A", "Max 80 guests · Keep tidy"),
+                    ("Terrace Lawn", "Rooftop Block B", "Quiet hours after 10:00 PM"),
+                ],
+            )
 
         conn.execute(
             """
@@ -258,6 +344,31 @@ def init_db() -> None:
             conn.execute(
                 "ALTER TABLE members ADD COLUMN must_change_password INTEGER DEFAULT 0"
             )
+        if "society_id" not in member_cols:
+            conn.execute(
+                "ALTER TABLE members ADD COLUMN society_id TEXT NOT NULL DEFAULT 'DEFAULT'"
+            )
+
+        complaint_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(complaints)").fetchall()
+        }
+        if "photo_url" not in complaint_cols:
+            conn.execute("ALTER TABLE complaints ADD COLUMN photo_url TEXT")
+        if "society_id" not in complaint_cols:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN society_id TEXT NOT NULL DEFAULT 'DEFAULT'"
+            )
+
+        for tbl in ("notices", "maintenance", "expenses", "visitors", "vehicles", "contacts"):
+            tbl_cols = {
+                r["name"]
+                for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+            }
+            if "society_id" not in tbl_cols:
+                conn.execute(
+                    f"ALTER TABLE {tbl} ADD COLUMN society_id TEXT NOT NULL DEFAULT 'DEFAULT'"
+                )
 
         maint_cols = {
             r["name"]
@@ -368,7 +479,7 @@ def get_current_user(
     with db_session() as conn:
         row = conn.execute(
             """
-            SELECT houseno, familyname, role, must_change_password
+            SELECT houseno, familyname, role, must_change_password, society_id
             FROM members
             WHERE UPPER(houseno) = UPPER(?)
             """,
@@ -385,6 +496,7 @@ def get_current_user(
         "familyname": row["familyname"],
         "role": row["role"],
         "must_change_password": bool(row["must_change_password"]),
+        "society_id": row["society_id"] or "DEFAULT",
     }
 
 
@@ -424,6 +536,36 @@ def require_self_or_committee(
 class LoginRequest(BaseModel):
     houseno: str
     password: str
+    society_id: Optional[str] = None
+
+
+class SocietyCreate(BaseModel):
+    id: str = Field(min_length=2)
+    name: str
+    city: str = ""
+
+
+class PollCreate(BaseModel):
+    question: str
+    options: List[str] = Field(min_length=2, max_length=6)
+    closes_on: str = ""
+
+
+class PollVoteCreate(BaseModel):
+    option_index: int = Field(ge=0)
+
+
+class AmenityCreate(BaseModel):
+    name: str
+    location: str = ""
+    booking_note: str = ""
+
+
+class BookingCreate(BaseModel):
+    amenity_id: int
+    booking_date: str
+    time_slot: str
+    purpose: str = ""
 
 
 class PasswordChangeRequest(BaseModel):
@@ -437,6 +579,7 @@ class MemberCreate(BaseModel):
     totalmembers: int = 0
     password: str = Field(min_length=4)
     role: str = "member"
+    society_id: Optional[str] = None
 
 
 class MemberUpdate(BaseModel):
@@ -585,14 +728,24 @@ def login(creds: LoginRequest):
         )
 
     with db_session() as conn:
-        row = conn.execute(
-            """
-            SELECT houseno, familyname, password, role, must_change_password
-            FROM members
-            WHERE UPPER(houseno) = UPPER(?)
-            """,
-            (houseno,),
-        ).fetchone()
+        if creds.society_id and creds.society_id.strip():
+            row = conn.execute(
+                """
+                SELECT houseno, familyname, password, role, must_change_password, society_id
+                FROM members
+                WHERE UPPER(houseno) = UPPER(?) AND UPPER(society_id) = UPPER(?)
+                """,
+                (houseno, creds.society_id.strip()),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT houseno, familyname, password, role, must_change_password, society_id
+                FROM members
+                WHERE UPPER(houseno) = UPPER(?)
+                """,
+                (houseno,),
+            ).fetchone()
 
     if row is None or not verify_password(password, row["password"]):
         raise HTTPException(
@@ -608,10 +761,12 @@ def login(creds: LoginRequest):
             )
             conn.commit()
 
+    society_id = row["society_id"] or "DEFAULT"
     token = create_access_token(
         houseno=row["houseno"],
         role=row["role"],
         familyname=row["familyname"],
+        society_id=society_id,
     )
     return {
         "access_token": token,
@@ -621,6 +776,7 @@ def login(creds: LoginRequest):
             "familyname": row["familyname"],
             "role": row["role"],
             "must_change_password": bool(row["must_change_password"]),
+            "society_id": society_id,
         },
     }
 
@@ -675,17 +831,25 @@ def get_members(_: dict = Depends(require_committee)):
 
 
 @app.post("/members")
-def add_member(m: MemberCreate, _: dict = Depends(require_committee)):
+def add_member(m: MemberCreate, user: dict = Depends(require_committee)):
     houseno = m.houseno.strip().upper()
     role = m.role if m.role in ALL_ROLES else "member"
+    society_id = (m.society_id or "").strip().upper() or user["society_id"]
     with db_session() as conn:
         try:
             conn.execute(
                 """
-                INSERT INTO members (houseno, familyname, totalmembers, password, role, must_change_password)
-                VALUES (?, ?, ?, ?, ?, 0)
+                INSERT INTO members (houseno, familyname, totalmembers, password, role, must_change_password, society_id)
+                VALUES (?, ?, ?, ?, ?, 0, ?)
                 """,
-                (houseno, m.familyname.strip(), m.totalmembers, hash_password(m.password), role),
+                (
+                    houseno,
+                    m.familyname.strip(),
+                    m.totalmembers,
+                    hash_password(m.password),
+                    role,
+                    society_id,
+                ),
             )
             conn.commit()
             return {"response": "successfully added"}
@@ -904,29 +1068,45 @@ def delete_family_member(
 def get_notices(
     limit: Optional[int] = Query(default=None, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    _: dict = Depends(get_current_user),
+    user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
         if limit is not None:
             rows = conn.execute(
-                "SELECT * FROM notices ORDER BY date DESC, id DESC LIMIT ? OFFSET ?",
-                (limit, offset),
+                """
+                SELECT * FROM notices
+                WHERE society_id = ?
+                ORDER BY date DESC, id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (user["society_id"], limit, offset),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM notices ORDER BY date DESC, id DESC LIMIT -1 OFFSET ?",
-                (offset,),
+                """
+                SELECT * FROM notices
+                WHERE society_id = ?
+                ORDER BY date DESC, id DESC
+                LIMIT -1 OFFSET ?
+                """,
+                (user["society_id"], offset),
             ).fetchall()
     return [dict(r) for r in rows]
 
 
 @app.post("/notices")
-def add_notice(n: NoticeCreate, _: dict = Depends(require_committee)):
+def add_notice(n: NoticeCreate, user: dict = Depends(require_committee)):
     notice_date = (n.date or "").strip() or _today_iso()
     with db_session() as conn:
         conn.execute(
-            "INSERT INTO notices (head, content, date, issue_by) VALUES (?, ?, ?, ?)",
-            (n.head.strip(), n.content.strip(), notice_date, n.issue_by.strip()),
+            "INSERT INTO notices (head, content, date, issue_by, society_id) VALUES (?, ?, ?, ?, ?)",
+            (
+                n.head.strip(),
+                n.content.strip(),
+                notice_date,
+                n.issue_by.strip(),
+                user["society_id"],
+            ),
         )
         conn.commit()
     return {"response": "successfully added"}
@@ -1028,20 +1208,87 @@ def add_complaint(
 
     with db_session() as conn:
         try:
-            conn.execute(
+            cur = conn.execute(
                 """
-                INSERT INTO complaints (houseno, title, description, date, status)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO complaints (houseno, title, description, date, status, society_id)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (target_house, c.title.strip(), c.description.strip(), complaint_date, status_val),
+                (
+                    target_house,
+                    c.title.strip(),
+                    c.description.strip(),
+                    complaint_date,
+                    status_val,
+                    user["society_id"],
+                ),
             )
             conn.commit()
-            return {"response": "successfully added"}
+            return {"id": cur.lastrowid, "response": "successfully added"}
         except sqlite3.IntegrityError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Referenced house number does not exist",
             ) from exc
+
+
+@app.post("/complaints/{complaint_id}/photo")
+async def upload_complaint_photo(
+    complaint_id: int,
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in ALLOWED_PHOTO_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Only PNG, JPG, JPEG, or WEBP images are supported.",
+        )
+
+    data = await file.read()
+    if not data or len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="Image must be non-empty and under 5 MB.",
+        )
+
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id, houseno FROM complaints WHERE id = ?",
+            (complaint_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Complaint not found")
+        if (
+            user["role"] not in COMMITTEE_ROLES
+            and row["houseno"].upper() != user["houseno"].upper()
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="You can only attach photos to your own complaints.",
+            )
+
+        os.makedirs(UPLOAD_DIR, exist_ok=True)
+        fname = f"complaint_{complaint_id}_{uuid.uuid4().hex[:10]}{ext}"
+        dest = os.path.join(UPLOAD_DIR, fname)
+        with open(dest, "wb") as f:
+            f.write(data)
+
+        photo_url = f"/uploads/{fname}"
+        conn.execute(
+            "UPDATE complaints SET photo_url = ? WHERE id = ?",
+            (photo_url, complaint_id),
+        )
+        conn.commit()
+    return {"photo_url": photo_url}
+
+
+@app.get("/uploads/{filename}")
+def serve_upload(filename: str):
+    safe_name = os.path.basename(filename)
+    path = os.path.join(UPLOAD_DIR, safe_name)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(path)
 
 
 @app.put("/complaints/{complaint_id}")
@@ -1869,3 +2116,299 @@ def get_stats(_: dict = Depends(require_committee)):
         "total_notices": total_notices,
         "pending_maintenance": pending_maintenance,
     }
+
+
+# ── Multi-Society Tenancy, Polls, Amenities & Ops Backup ───────────────────────
+
+
+@app.get("/societies")
+def get_societies():
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT id, name, city, created_at FROM societies ORDER BY name ASC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/societies")
+def create_society(s: SocietyCreate, _: dict = Depends(require_committee)):
+    sid = s.id.strip().upper().replace(" ", "_")
+    with db_session() as conn:
+        try:
+            conn.execute(
+                "INSERT INTO societies (id, name, city, created_at) VALUES (?, ?, ?, ?)",
+                (sid, s.name.strip(), s.city.strip(), _today_iso()),
+            )
+            conn.commit()
+            return {"id": sid, "name": s.name.strip(), "city": s.city.strip()}
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=400, detail="Society ID already exists"
+            ) from exc
+
+
+@app.get("/polls")
+def get_polls(user: dict = Depends(get_current_user)):
+    with db_session() as conn:
+        poll_rows = conn.execute(
+            """
+            SELECT * FROM polls
+            WHERE society_id = ?
+            ORDER BY is_closed ASC, id DESC
+            """,
+            (user["society_id"],),
+        ).fetchall()
+
+        results = []
+        for p in poll_rows:
+            options = json.loads(p["options_json"])
+            votes = conn.execute(
+                "SELECT option_index, houseno FROM poll_votes WHERE poll_id = ?",
+                (p["id"],),
+            ).fetchall()
+            counts = [0] * len(options)
+            my_vote = None
+            for v in votes:
+                idx = v["option_index"]
+                if 0 <= idx < len(counts):
+                    counts[idx] += 1
+                if v["houseno"].upper() == user["houseno"].upper():
+                    my_vote = idx
+
+            results.append(
+                {
+                    "id": p["id"],
+                    "question": p["question"],
+                    "options": options,
+                    "counts": counts,
+                    "total_votes": sum(counts),
+                    "my_vote": my_vote,
+                    "closes_on": p["closes_on"] or "",
+                    "created_by": p["created_by"],
+                    "created_at": p["created_at"],
+                    "is_closed": bool(p["is_closed"]),
+                }
+            )
+    return results
+
+
+@app.post("/polls")
+def create_poll(p: PollCreate, user: dict = Depends(require_committee)):
+    cleaned_options = [o.strip() for o in p.options if o.strip()]
+    if len(cleaned_options) < 2:
+        raise HTTPException(
+            status_code=400, detail="At least 2 non-empty poll options are required."
+        )
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO polls (society_id, question, options_json, closes_on, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user["society_id"],
+                p.question.strip(),
+                json.dumps(cleaned_options),
+                p.closes_on.strip(),
+                user["familyname"],
+                _today_iso(),
+            ),
+        )
+        conn.commit()
+    return {"id": cur.lastrowid, "response": "poll created"}
+
+
+@app.post("/polls/{poll_id}/vote")
+def cast_poll_vote(
+    poll_id: int,
+    v: PollVoteCreate,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        poll = conn.execute(
+            "SELECT * FROM polls WHERE id = ? AND society_id = ?",
+            (poll_id, user["society_id"]),
+        ).fetchone()
+        if poll is None:
+            raise HTTPException(status_code=404, detail="Poll not found")
+        if poll["is_closed"]:
+            raise HTTPException(status_code=400, detail="This poll is already closed.")
+
+        options = json.loads(poll["options_json"])
+        if v.option_index >= len(options):
+            raise HTTPException(status_code=400, detail="Invalid option index.")
+
+        try:
+            conn.execute(
+                """
+                INSERT INTO poll_votes (poll_id, houseno, option_index, voted_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (poll_id, user["houseno"].upper(), v.option_index, _now_stamp()),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Your household has already voted in this poll.",
+            ) from exc
+    return {"response": "vote recorded"}
+
+
+@app.put("/polls/{poll_id}/close")
+def close_poll(poll_id: int, user: dict = Depends(require_committee)):
+    with db_session() as conn:
+        cur = conn.execute(
+            "UPDATE polls SET is_closed = 1 WHERE id = ? AND society_id = ?",
+            (poll_id, user["society_id"]),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Poll not found")
+    return {"response": "poll closed"}
+
+
+@app.delete("/polls/{poll_id}")
+def delete_poll(poll_id: int, user: dict = Depends(require_committee)):
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM polls WHERE id = ? AND society_id = ?",
+            (poll_id, user["society_id"]),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Poll not found")
+    return {"response": "deleted"}
+
+
+@app.get("/amenities")
+def get_amenities(user: dict = Depends(get_current_user)):
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM amenities WHERE society_id = ? ORDER BY name ASC",
+            (user["society_id"],),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/amenities")
+def create_amenity(a: AmenityCreate, user: dict = Depends(require_committee)):
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO amenities (society_id, name, location, booking_note)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                user["society_id"],
+                a.name.strip(),
+                a.location.strip(),
+                a.booking_note.strip(),
+            ),
+        )
+        conn.commit()
+    return {"id": cur.lastrowid, "response": "amenity added"}
+
+
+@app.get("/bookings")
+def get_bookings(user: dict = Depends(get_current_user)):
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT b.*, a.name AS amenity_name
+            FROM bookings b
+            JOIN amenities a ON b.amenity_id = a.id
+            WHERE b.society_id = ?
+            ORDER BY b.booking_date DESC, b.id DESC
+            """,
+            (user["society_id"],),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/bookings")
+def create_booking(b: BookingCreate, user: dict = Depends(get_current_user)):
+    b_date = b.booking_date.strip()
+    slot = b.time_slot.strip()
+    if not b_date or not slot:
+        raise HTTPException(status_code=400, detail="Date and time slot are required.")
+
+    with db_session() as conn:
+        amenity = conn.execute(
+            "SELECT id, name FROM amenities WHERE id = ? AND society_id = ?",
+            (b.amenity_id, user["society_id"]),
+        ).fetchone()
+        if amenity is None:
+            raise HTTPException(status_code=404, detail="Amenity not found")
+
+        conflict = conn.execute(
+            """
+            SELECT id FROM bookings
+            WHERE amenity_id = ? AND booking_date = ? AND time_slot = ? AND status != 'Cancelled'
+            """,
+            (b.amenity_id, b_date, slot),
+        ).fetchone()
+        if conflict is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"{amenity['name']} is already booked on {b_date} ({slot}).",
+            )
+
+        cur = conn.execute(
+            """
+            INSERT INTO bookings
+                (society_id, amenity_id, houseno, booking_date, time_slot, purpose, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'Confirmed', ?)
+            """,
+            (
+                user["society_id"],
+                b.amenity_id,
+                user["houseno"].upper(),
+                b_date,
+                slot,
+                b.purpose.strip(),
+                _now_stamp(),
+            ),
+        )
+        conn.commit()
+    return {"id": cur.lastrowid, "response": "booking confirmed"}
+
+
+@app.delete("/bookings/{booking_id}")
+def cancel_booking(booking_id: int, user: dict = Depends(get_current_user)):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id, houseno FROM bookings WHERE id = ? AND society_id = ?",
+            (booking_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Booking not found")
+        if (
+            user["role"] not in COMMITTEE_ROLES
+            and row["houseno"].upper() != user["houseno"].upper()
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="You can only cancel your own household bookings.",
+            )
+        conn.execute("DELETE FROM bookings WHERE id = ?", (booking_id,))
+        conn.commit()
+    return {"response": "cancelled"}
+
+
+@app.post("/admin/backup")
+def create_sqlite_backup(_: dict = Depends(require_committee)):
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    fname = f"society_backup_{stamp}.db"
+    dest_path = os.path.join(BACKUP_DIR, fname)
+
+    with db_session() as src_conn:
+        dest_conn = sqlite3.connect(dest_path)
+        try:
+            src_conn.backup(dest_conn)
+        finally:
+            dest_conn.close()
+
+    size_bytes = os.path.getsize(dest_path)
+    return {"filename": fname, "size_bytes": size_bytes}

@@ -419,6 +419,20 @@ class _UpdateSheetState extends State<_UpdateSheet> {
               '${widget.complaint.houseno} · ${widget.complaint.title}',
               style: TextStyle(color: g.textSecondary, fontSize: 13),
             ),
+            if (widget.complaint.photoUrl != null &&
+                widget.complaint.photoUrl!.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.network(
+                  '${ApiService.baseUrl}${widget.complaint.photoUrl}',
+                  height: 150,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              ),
+            ],
             const SizedBox(height: 18),
             Text(
               'Status',
