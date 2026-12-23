@@ -226,7 +226,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                                         gradient: const LinearGradient(
                                           colors: [
                                             Colors.white,
-                                            Color(0xFFF1EBFF)
+                                            Color(0xFFF3F6F1)
                                           ],
                                           begin: Alignment.topLeft,
                                           end: Alignment.bottomRight,

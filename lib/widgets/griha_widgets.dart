@@ -371,10 +371,10 @@ class IsometricBuildingPainter extends CustomPainter {
 
   const IsometricBuildingPainter({
     this.glowProgress = 1.0,
-    this.primaryColor = const Color(0xFF4C1D95),
-    this.accentColor = const Color(0xFFF59E0B),
-    this.wallLight = const Color(0xFFF3EEFF),
-    this.wallShade = const Color(0xFFD6CBF2),
+    this.primaryColor = const Color(0xFF1B4332),
+    this.accentColor = const Color(0xFFE07A2B),
+    this.wallLight = const Color(0xFFF5F4EE),
+    this.wallShade = const Color(0xFFDCD9CC),
     this.roofColor = const Color(0xFFFFFFFF),
   });
 

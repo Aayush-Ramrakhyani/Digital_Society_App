@@ -75,7 +75,7 @@ class _GuardHomeState extends State<GuardHome> {
               child: const Text(
                 'GUARD',
                 style: TextStyle(
-                  color: Color(0xFF18083B),
+                  color: Color(0xFF1C1917),
                   fontSize: 10.5,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.8,
@@ -503,7 +503,7 @@ class _GateDeskTabState extends State<_GateDeskTab> {
                                 onPressed: _verifying ? null : _verifyOtp,
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: g.accent,
-                                  foregroundColor: const Color(0xFF18083B),
+                                  foregroundColor: const Color(0xFF1C1917),
                                 ),
                                 child: _verifying
                                     ? const SizedBox(

@@ -124,49 +124,49 @@ class GrihaThemeColors extends ThemeExtension<GrihaThemeColors> {
   });
 
   static const light = GrihaThemeColors(
-    background: Color(0xFFF6F4FC),
+    background: Color(0xFFF8F6F0),
     surface: Colors.white,
     surfaceElevated: Color(0xFFFFFFFF),
-    surfaceBorder: Color(0xFFE9E2F6),
-    cardShadow: Color(0x163B1478),
-    textPrimary: Color(0xFF18083B),
-    textSecondary: Color(0xFF6B5E82),
-    divider: Color(0xFFE6DFF3),
-    primary: Color(0xFF3B1478),
-    primaryLight: Color(0xFF6D28D9),
-    primaryDark: Color(0xFF18083B),
-    accent: Color(0xFFF59E0B),
-    accentSoft: Color(0xFFFEF3C7),
+    surfaceBorder: Color(0xFFE5E0D5),
+    cardShadow: Color(0x141B4332),
+    textPrimary: Color(0xFF1C1917),
+    textSecondary: Color(0xFF6B655B),
+    divider: Color(0xFFE7E2D8),
+    primary: Color(0xFF1B4332),
+    primaryLight: Color(0xFF2D6A4F),
+    primaryDark: Color(0xFF0D281D),
+    accent: Color(0xFFE07A2B),
+    accentSoft: Color(0xFFFFEDD5),
     success: Color(0xFF15803D),
     successBg: Color(0xFFDCFCE7),
     warning: Color(0xFFD97706),
     warningBg: Color(0xFFFEF3C7),
     warningFg: Color(0xFF92400E),
-    danger: Color(0xFFDC2626),
+    danger: Color(0xFFB91C1C),
     dangerBg: Color(0xFFFEE2E2),
-    info: Color(0xFF0284C7),
-    infoBg: Color(0xFFE0F2FE),
-    headerColors: [Color(0xFF18083B), Color(0xFF3B1478), Color(0xFF6D28D9)],
-    memberCardColors: [Color(0xFF280D58), Color(0xFF4C1D95), Color(0xFF7C3AED)],
-    committeeCardColors: [Color(0xFF140B2E), Color(0xFF311B92), Color(0xFF5B21B6)],
+    info: Color(0xFF9D174D),
+    infoBg: Color(0xFFFCE7F3),
+    headerColors: [Color(0xFF0D281D), Color(0xFF1B4332), Color(0xFF2D6A4F)],
+    memberCardColors: [Color(0xFF133325), Color(0xFF23533D), Color(0xFF347456)],
+    committeeCardColors: [Color(0xFF291711), Color(0xFF5C2B1B), Color(0xFF9A4627)],
     glassSurface: Color(0xEBFFFFFF),
-    glassBorder: Color(0xCCEDE9FE),
+    glassBorder: Color(0xCCE5E0D5),
   );
 
   static const dark = GrihaThemeColors(
-    background: Color(0xFF0E091A),
-    surface: Color(0xFF18112B),
-    surfaceElevated: Color(0xFF22193B),
-    surfaceBorder: Color(0xFF332654),
+    background: Color(0xFF0E1411),
+    surface: Color(0xFF17201B),
+    surfaceElevated: Color(0xFF212C26),
+    surfaceBorder: Color(0xFF2F3E35),
     cardShadow: Color(0x55000000),
-    textPrimary: Color(0xFFF5F3FF),
-    textSecondary: Color(0xFFA89EC2),
-    divider: Color(0xFF2E224C),
-    primary: Color(0xFF8B5CF6),
-    primaryLight: Color(0xFFA78BFA),
-    primaryDark: Color(0xFF130829),
-    accent: Color(0xFFFBBF24),
-    accentSoft: Color(0x33FBBF24),
+    textPrimary: Color(0xFFF5F3ED),
+    textSecondary: Color(0xFFA6B1A8),
+    divider: Color(0xFF2A3730),
+    primary: Color(0xFF34D399),
+    primaryLight: Color(0xFF6EE7B7),
+    primaryDark: Color(0xFF0B1F16),
+    accent: Color(0xFFFB923C),
+    accentSoft: Color(0x33FB923C),
     success: Color(0xFF4ADE80),
     successBg: Color(0x244ADE80),
     warning: Color(0xFFFBBF24),
@@ -174,12 +174,12 @@ class GrihaThemeColors extends ThemeExtension<GrihaThemeColors> {
     warningFg: Color(0xFFFDE68A),
     danger: Color(0xFFF87171),
     dangerBg: Color(0x24F87171),
-    info: Color(0xFF38BDF8),
-    infoBg: Color(0x2438BDF8),
-    headerColors: [Color(0xFF120826), Color(0xFF2A115E), Color(0xFF4C1D95)],
-    memberCardColors: [Color(0xFF1E103D), Color(0xFF4C1D95), Color(0xFF6D28D9)],
-    committeeCardColors: [Color(0xFF0F172A), Color(0xFF2E1065), Color(0xFF5B21B6)],
-    glassSurface: Color(0xD919112C),
+    info: Color(0xFFF472B6),
+    infoBg: Color(0x24F472B6),
+    headerColors: [Color(0xFF0A1D15), Color(0xFF163829), Color(0xFF245740)],
+    memberCardColors: [Color(0xFF0F291E), Color(0xFF1B4332), Color(0xFF2D6A4F)],
+    committeeCardColors: [Color(0xFF23130E), Color(0xFF432116), Color(0xFF7C3820)],
+    glassSurface: Color(0xD917201B),
     glassBorder: Color(0x2EFFFFFF),
   );
 
@@ -305,24 +305,24 @@ extension GrihaThemeX on BuildContext {
 
 class AppTheme {
   // Legacy static tokens mapped to the refined light palette
-  static const Color primary = Color(0xFF3B1478);
-  static const Color primaryLight = Color(0xFF6D28D9);
-  static const Color primaryDark = Color(0xFF18083B);
-  static const Color accent = Color(0xFFF59E0B);
-  static const Color accentLight = Color(0xFFFEF3C7);
-  static const Color background = Color(0xFFF6F4FC);
+  static const Color primary = Color(0xFF1B4332);
+  static const Color primaryLight = Color(0xFF2D6A4F);
+  static const Color primaryDark = Color(0xFF0D281D);
+  static const Color accent = Color(0xFFE07A2B);
+  static const Color accentLight = Color(0xFFFFEDD5);
+  static const Color background = Color(0xFFF8F6F0);
   static const Color surface = Colors.white;
   static const Color success = Color(0xFF15803D);
   static const Color successLight = Color(0xFFDCFCE7);
   static const Color warning = Color(0xFFD97706);
   static const Color warningLight = Color(0xFFFEF3C7);
-  static const Color danger = Color(0xFFDC2626);
+  static const Color danger = Color(0xFFB91C1C);
   static const Color dangerLight = Color(0xFFFEE2E2);
-  static const Color info = Color(0xFF0284C7);
-  static const Color infoLight = Color(0xFFE0F2FE);
-  static const Color textPrimary = Color(0xFF18083B);
-  static const Color textSecondary = Color(0xFF6B5E82);
-  static const Color divider = Color(0xFFE6DFF3);
+  static const Color info = Color(0xFF9D174D);
+  static const Color infoLight = Color(0xFFFCE7F3);
+  static const Color textPrimary = Color(0xFF1C1917);
+  static const Color textSecondary = Color(0xFF6B655B);
+  static const Color divider = Color(0xFFE7E2D8);
 
   /// Helper for KPI figures, currency amounts, dates, and house codes.
   static TextStyle tabular(TextStyle base) =>
@@ -497,7 +497,7 @@ class AppTheme {
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: tokens.accent,
-        foregroundColor: const Color(0xFF18083B),
+        foregroundColor: const Color(0xFF1C1917),
         elevation: 4,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),

@@ -405,7 +405,7 @@ class _MemberDuesTabState extends State<MemberDuesTab> {
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor: g.accent,
                                         foregroundColor:
-                                            const Color(0xFF18083B),
+                                            const Color(0xFF1C1917),
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 14, vertical: 9),
                                         minimumSize: Size.zero,

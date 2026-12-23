@@ -175,7 +175,7 @@ class _SplashScreenState extends State<SplashScreen>
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 colors: [
-                  Color(0xFF12062B),
+                  Color(0xFF091B13),
                   AppTheme.primary,
                   AppTheme.primaryLight,
                 ],
@@ -238,7 +238,7 @@ class _SplashScreenState extends State<SplashScreen>
                                     padding: const EdgeInsets.all(14),
                                     decoration: BoxDecoration(
                                       gradient: const LinearGradient(
-                                        colors: [Colors.white, Color(0xFFF3EEFF)],
+                                        colors: [Colors.white, Color(0xFFF3F6F1)],
                                         begin: Alignment.topLeft,
                                         end: Alignment.bottomRight,
                                       ),

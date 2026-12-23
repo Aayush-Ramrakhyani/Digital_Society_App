@@ -112,7 +112,7 @@ class _CommitteeHomeState extends State<CommitteeHome> {
               child: Text(
                 widget.member.role.toUpperCase(),
                 style: const TextStyle(
-                  color: Color(0xFF18083B),
+                  color: Color(0xFF1C1917),
                   fontSize: 10.5,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.8,

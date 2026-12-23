@@ -302,7 +302,7 @@ class _ResidentPassFront extends StatelessWidget {
                 child: const Text(
                   'RESIDENT PASS',
                   style: TextStyle(
-                    color: Color(0xFF18083B),
+                    color: Color(0xFF1C1917),
                     fontSize: 10,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.8,
@@ -422,7 +422,7 @@ class _ResidentPassBack extends StatelessWidget {
             child: CustomPaint(
               painter: GatePassQrPainter(
                 seedText: '${member.houseno}-${member.familyname}',
-                color: const Color(0xFF18083B),
+                color: const Color(0xFF1C1917),
               ),
             ),
           ),

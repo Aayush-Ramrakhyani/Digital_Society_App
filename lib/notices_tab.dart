@@ -256,7 +256,7 @@ class _NoticesTabState extends State<NoticesTab> {
                               child: const Text(
                                 'LATEST',
                                 style: TextStyle(
-                                  color: Color(0xFF18083B),
+                                  color: Color(0xFF1C1917),
                                   fontSize: 10,
                                   fontWeight: FontWeight.w700,
                                   letterSpacing: 0.6,
