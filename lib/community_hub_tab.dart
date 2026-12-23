@@ -12,6 +12,7 @@ import 'package:intl/intl.dart';
 import 'api_service.dart';
 import 'asset_tracker_page.dart';
 import 'document_vault_view.dart';
+import 'marketplace_view.dart';
 import 'models.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
@@ -58,7 +59,7 @@ class CommunityHubBody extends StatefulWidget {
 }
 
 class _CommunityHubBodyState extends State<CommunityHubBody> {
-  int _section = 0; // 0 = Polls, 1 = Amenities, 2 = Document Vault
+  int _section = 0; // 0 = Polls, 1 = Amenities, 2 = Docs, 3 = Market
   List<SocietyPoll> _polls = [];
   List<Amenity> _amenities = [];
   List<AmenityBooking> _bookings = [];
@@ -422,7 +423,7 @@ class _CommunityHubBodyState extends State<CommunityHubBody> {
       children: [
         Container(
           color: g.surface,
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
           child: SizedBox(
             width: double.infinity,
             child: SegmentedButton<int>(
@@ -430,18 +431,23 @@ class _CommunityHubBodyState extends State<CommunityHubBody> {
               segments: const [
                 ButtonSegment(
                   value: 0,
-                  label: Text('Polls', style: TextStyle(fontSize: 11.5)),
+                  label: Text('Polls', style: TextStyle(fontSize: 11)),
                   icon: Icon(Icons.how_to_vote_rounded, size: 15),
                 ),
                 ButtonSegment(
                   value: 1,
-                  label: Text('Amenities', style: TextStyle(fontSize: 11.5)),
+                  label: Text('Spaces', style: TextStyle(fontSize: 11)),
                   icon: Icon(Icons.event_available_rounded, size: 15),
                 ),
                 ButtonSegment(
                   value: 2,
-                  label: Text('Docs', style: TextStyle(fontSize: 11.5)),
+                  label: Text('Docs', style: TextStyle(fontSize: 11)),
                   icon: Icon(Icons.folder_copy_rounded, size: 15),
+                ),
+                ButtonSegment(
+                  value: 3,
+                  label: Text('Market', style: TextStyle(fontSize: 11)),
+                  icon: Icon(Icons.storefront_rounded, size: 15),
                 ),
               ],
               selected: {_section},
@@ -452,16 +458,18 @@ class _CommunityHubBodyState extends State<CommunityHubBody> {
         Expanded(
           child: _section == 2
               ? DocumentVaultView(member: widget.member)
-              : _loading
-                  ? const GrihaShimmerList(itemCount: 3, cardHeight: 124)
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: _error != null
-                          ? GrihaErrorState(message: _error!, onRetry: _load)
-                          : _section == 0
-                              ? _buildPollsList()
-                              : _buildAmenitiesList(),
-                    ),
+              : _section == 3
+                  ? MarketplaceView(member: widget.member)
+                  : _loading
+                      ? const GrihaShimmerList(itemCount: 3, cardHeight: 124)
+                      : RefreshIndicator(
+                          onRefresh: _load,
+                          child: _error != null
+                              ? GrihaErrorState(message: _error!, onRetry: _load)
+                              : _section == 0
+                                  ? _buildPollsList()
+                                  : _buildAmenitiesList(),
+                        ),
         ),
       ],
     );

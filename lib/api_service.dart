@@ -862,6 +862,43 @@ class ApiService {
         'review': review.trim(),
       }).then(Complaint.fromJson);
 
+  // ── Resident Marketplace / Classifieds & Lost-and-Found ────────────────────
+
+  static Future<List<MarketplacePost>> getMarketplacePosts({
+    String? listingType,
+    String? status,
+  }) {
+    final params = <String>[];
+    if (listingType != null &&
+        listingType.isNotEmpty &&
+        listingType != 'All') {
+      params.add('listing_type=${Uri.encodeQueryComponent(listingType)}');
+    }
+    if (status != null && status.isNotEmpty) {
+      params.add('status=${Uri.encodeQueryComponent(status)}');
+    }
+    final query = params.isEmpty ? '' : '?${params.join('&')}';
+    return _get(
+      '/marketplace$query',
+      (d) => (d as List).map((e) => MarketplacePost.fromJson(e)).toList(),
+    );
+  }
+
+  static Future<MarketplacePost> createMarketplacePost(
+    Map<String, dynamic> data,
+  ) =>
+      _post('/marketplace', data).then(MarketplacePost.fromJson);
+
+  static Future<MarketplacePost> updateMarketplaceStatus(
+    int postId,
+    String status,
+  ) =>
+      _put('/marketplace/$postId/status', {'status': status})
+          .then(MarketplacePost.fromJson);
+
+  static Future<void> deleteMarketplacePost(int postId) =>
+      _delete('/marketplace/$postId');
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(

@@ -845,4 +845,84 @@ void main() {
     expect(rated.residentRating, 5);
     expect(rated.residentReview, 'Fixed swiftly');
   });
+
+  test('resident marketplace CRUD and status toggles work', () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/marketplace' && req.method == 'POST') {
+          return http.Response(
+            jsonEncode({
+              'id': 3,
+              'houseno': 'A101',
+              'familyname': 'Sharma',
+              'listing_type': 'For Sale',
+              'title': 'Study Desk',
+              'description': 'Wooden',
+              'price': 1800,
+              'contact_phone': '9988776655',
+              'status': 'Open',
+              'created_at': '2026-12-23',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/marketplace' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 3,
+                'houseno': 'A101',
+                'familyname': 'Sharma',
+                'listing_type': 'For Sale',
+                'title': 'Study Desk',
+                'description': 'Wooden',
+                'price': 1800,
+                'contact_phone': '9988776655',
+                'status': 'Open',
+                'created_at': '2026-12-23',
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/marketplace/3/status' && req.method == 'PUT') {
+          return http.Response(
+            jsonEncode({
+              'id': 3,
+              'houseno': 'A101',
+              'familyname': 'Sharma',
+              'listing_type': 'For Sale',
+              'title': 'Study Desk',
+              'description': 'Wooden',
+              'price': 1800,
+              'contact_phone': '9988776655',
+              'status': 'Closed',
+              'created_at': '2026-12-23',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/marketplace/3' && req.method == 'DELETE') {
+          return http.Response(jsonEncode({'response': 'deleted'}), 200);
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final created = await ApiService.createMarketplacePost({
+      'listing_type': 'For Sale',
+      'title': 'Study Desk',
+      'price': 1800,
+    });
+    expect(created.isOpen, isTrue);
+
+    final posts = await ApiService.getMarketplacePosts();
+    expect(posts.single.price, 1800);
+
+    final closed = await ApiService.updateMarketplaceStatus(3, 'Closed');
+    expect(closed.isOpen, isFalse);
+    expect(closed.status, 'Closed');
+
+    await ApiService.deleteMarketplacePost(3);
+  });
 }

@@ -395,6 +395,21 @@ def init_db() -> None:
                 notes           TEXT DEFAULT '',
                 created_at      TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS marketplace_posts (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id    TEXT NOT NULL DEFAULT 'DEFAULT',
+                houseno       TEXT NOT NULL,
+                familyname    TEXT NOT NULL,
+                listing_type  TEXT NOT NULL DEFAULT 'For Sale',
+                title         TEXT NOT NULL,
+                description   TEXT DEFAULT '',
+                price         REAL DEFAULT 0,
+                contact_phone TEXT DEFAULT '',
+                status        TEXT NOT NULL DEFAULT 'Open',
+                created_at    TEXT NOT NULL,
+                FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
+            );
         """)
 
         conn.execute(
@@ -3928,4 +3943,151 @@ def delete_asset(
         conn.commit()
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Asset not found")
+    return {"response": "deleted"}
+
+
+# ── Resident Marketplace / Classifieds & Lost-and-Found ──────────────────────
+
+
+class MarketplaceCreate(BaseModel):
+    listing_type: str = "For Sale"
+    title: str = Field(min_length=2)
+    description: str = ""
+    price: float = Field(default=0, ge=0)
+    contact_phone: str = ""
+
+
+class MarketplaceStatusUpdate(BaseModel):
+    status: str
+
+
+ALLOWED_LISTING_TYPES = {"For Sale", "Giveaway", "Lost & Found", "Carpool", "Services"}
+ALLOWED_LISTING_STATUSES = {"Open", "Claimed", "Closed"}
+
+
+@app.get("/marketplace")
+def list_marketplace_posts(
+    listing_type: Optional[str] = None,
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    user: dict = Depends(get_current_user),
+):
+    clauses = ["society_id = ?"]
+    params: list = [user["society_id"]]
+    if listing_type and listing_type.strip():
+        clauses.append("listing_type = ?")
+        params.append(listing_type.strip())
+    if status_filter and status_filter.strip():
+        clauses.append("status = ?")
+        params.append(status_filter.strip())
+
+    where_sql = " AND ".join(clauses)
+    with db_session() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT * FROM marketplace_posts
+            WHERE {where_sql}
+            ORDER BY CASE status WHEN 'Open' THEN 0 ELSE 1 END, id DESC
+            """,
+            params,
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/marketplace")
+def create_marketplace_post(
+    p: MarketplaceCreate,
+    user: dict = Depends(get_current_user),
+):
+    ltype = p.listing_type.strip()
+    if ltype not in ALLOWED_LISTING_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported listing type.",
+        )
+
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO marketplace_posts
+                (society_id, houseno, familyname, listing_type, title, description, price, contact_phone, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?)
+            """,
+            (
+                user["society_id"],
+                user["houseno"],
+                user["familyname"],
+                ltype,
+                p.title.strip()[:100],
+                p.description.strip()[:400],
+                float(p.price or 0),
+                p.contact_phone.strip()[:30],
+                _today_iso(),
+            ),
+        )
+        post_id = cur.lastrowid
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM marketplace_posts WHERE id = ?", (post_id,)
+        ).fetchone()
+    return dict(row)
+
+
+@app.put("/marketplace/{post_id}/status")
+def update_marketplace_post_status(
+    post_id: int,
+    u: MarketplaceStatusUpdate,
+    user: dict = Depends(get_current_user),
+):
+    new_status = u.status.strip().title()
+    if new_status not in ALLOWED_LISTING_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid listing status")
+
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM marketplace_posts WHERE id = ? AND society_id = ?",
+            (post_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Listing not found")
+        if (
+            user["role"] not in COMMITTEE_ROLES
+            and row["houseno"].upper() != user["houseno"].upper()
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Only the listing owner or committee can update this post.",
+            )
+        conn.execute(
+            "UPDATE marketplace_posts SET status = ? WHERE id = ?",
+            (new_status, post_id),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM marketplace_posts WHERE id = ?", (post_id,)
+        ).fetchone()
+    return dict(updated)
+
+
+@app.delete("/marketplace/{post_id}")
+def delete_marketplace_post(
+    post_id: int,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id, houseno FROM marketplace_posts WHERE id = ? AND society_id = ?",
+            (post_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Listing not found")
+        if (
+            user["role"] not in COMMITTEE_ROLES
+            and row["houseno"].upper() != user["houseno"].upper()
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Only the listing owner or committee can delete this post.",
+            )
+        conn.execute("DELETE FROM marketplace_posts WHERE id = ?", (post_id,))
+        conn.commit()
     return {"response": "deleted"}

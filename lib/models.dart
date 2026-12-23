@@ -837,3 +837,44 @@ class SocietyAsset {
         serviceDue: j['service_due'] == true,
       );
 }
+
+class MarketplacePost {
+  final int id;
+  final String houseno;
+  final String familyname;
+  final String listingType;
+  final String title;
+  final String description;
+  final double price;
+  final String contactPhone;
+  final String status;
+  final String createdAt;
+
+  const MarketplacePost({
+    required this.id,
+    required this.houseno,
+    required this.familyname,
+    required this.listingType,
+    required this.title,
+    required this.description,
+    required this.price,
+    required this.contactPhone,
+    required this.status,
+    required this.createdAt,
+  });
+
+  bool get isOpen => status == 'Open';
+
+  factory MarketplacePost.fromJson(Map<String, dynamic> j) => MarketplacePost(
+        id: j['id'] as int? ?? 0,
+        houseno: j['houseno'] ?? '',
+        familyname: j['familyname'] ?? '',
+        listingType: j['listing_type'] ?? 'For Sale',
+        title: j['title'] ?? '',
+        description: j['description'] ?? '',
+        price: (j['price'] as num?)?.toDouble() ?? 0,
+        contactPhone: j['contact_phone'] ?? '',
+        status: j['status'] ?? 'Open',
+        createdAt: j['created_at'] ?? '',
+      );
+}
