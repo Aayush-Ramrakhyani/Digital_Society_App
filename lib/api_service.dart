@@ -735,6 +735,54 @@ class ApiService {
   static Future<SosAlert> resolveSos(int alertId) =>
       _put('/sos/$alertId/resolve', {}).then(SosAlert.fromJson);
 
+  // ── Society Document Vault / Bylaws Repository ─────────────────────────────
+
+  static Future<List<SocietyDocument>> getDocuments({String? category}) {
+    final query = (category != null && category.isNotEmpty && category != 'All')
+        ? '?category=${Uri.encodeQueryComponent(category)}'
+        : '';
+    return _get(
+      '/documents$query',
+      (d) => (d as List).map((e) => SocietyDocument.fromJson(e)).toList(),
+    );
+  }
+
+  static Future<SocietyDocument> uploadDocument({
+    required String title,
+    required String category,
+    String description = '',
+    required Uint8List bytes,
+    required String filename,
+  }) async {
+    final req = http.MultipartRequest(
+      'POST',
+      Uri.parse('$_baseUrl/documents'),
+    );
+    if (_authToken != null) {
+      req.headers['Authorization'] = 'Bearer $_authToken';
+    }
+    req.fields['title'] = title.trim();
+    req.fields['category'] = category.trim();
+    req.fields['description'] = description.trim();
+    req.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: filename),
+    );
+    final streamed = await _client.send(req).timeout(requestTimeout);
+    final res = await http.Response.fromStream(streamed);
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+      return SocietyDocument.fromJson(decoded);
+    }
+    throw ApiException(
+      _extractError(res, 'Document upload failed (${res.statusCode})'),
+      statusCode: res.statusCode,
+      isUnauthorized: res.statusCode == 401,
+    );
+  }
+
+  static Future<void> deleteDocument(int docId) =>
+      _delete('/documents/$docId');
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(

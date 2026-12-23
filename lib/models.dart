@@ -667,3 +667,55 @@ class SosAlert {
         resolvedAt: j['resolved_at'] as String?,
       );
 }
+
+class SocietyDocument {
+  final int id;
+  final String title;
+  final String category;
+  final String description;
+  final String fileName;
+  final String fileUrl;
+  final int fileSize;
+  final String uploadedBy;
+  final String createdAt;
+
+  const SocietyDocument({
+    required this.id,
+    required this.title,
+    required this.category,
+    required this.description,
+    required this.fileName,
+    required this.fileUrl,
+    required this.fileSize,
+    required this.uploadedBy,
+    required this.createdAt,
+  });
+
+  bool get isImage {
+    final lower = fileUrl.toLowerCase();
+    return lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp');
+  }
+
+  String get formattedSize {
+    if (fileSize <= 0) return '';
+    if (fileSize < 1024 * 1024) {
+      return '${(fileSize / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(fileSize / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  factory SocietyDocument.fromJson(Map<String, dynamic> j) => SocietyDocument(
+        id: j['id'] as int? ?? 0,
+        title: j['title'] ?? '',
+        category: j['category'] ?? 'Bylaws',
+        description: j['description'] ?? '',
+        fileName: j['file_name'] ?? '',
+        fileUrl: j['file_url'] ?? '',
+        fileSize: (j['file_size'] as num?)?.toInt() ?? 0,
+        uploadedBy: j['uploaded_by'] ?? '',
+        createdAt: j['created_at'] ?? '',
+      );
+}

@@ -9,7 +9,7 @@ import sqlite3
 from typing import List, Optional
 import uuid
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -57,6 +57,8 @@ UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
 BACKUP_DIR = os.path.join(os.path.dirname(__file__), "backups")
 ALLOWED_PHOTO_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
+ALLOWED_DOC_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".doc", ".docx"}
+MAX_DOC_BYTES = 10 * 1024 * 1024
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 MONTH_NAMES = [
@@ -344,6 +346,19 @@ def init_db() -> None:
                 resolved_by     TEXT,
                 resolved_at     TEXT,
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS society_documents (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id  TEXT NOT NULL DEFAULT 'DEFAULT',
+                title       TEXT NOT NULL,
+                category    TEXT NOT NULL DEFAULT 'Bylaws',
+                description TEXT DEFAULT '',
+                file_name   TEXT NOT NULL,
+                file_url    TEXT NOT NULL,
+                file_size   INTEGER DEFAULT 0,
+                uploaded_by TEXT NOT NULL,
+                created_at  TEXT NOT NULL
             );
         """)
 
@@ -3023,3 +3038,119 @@ def resolve_sos_alert(
             "SELECT * FROM sos_alerts WHERE id = ?", (alert_id,)
         ).fetchone()
     return _serialize_sos_row(updated)
+
+
+# ── Society Document Vault / Bylaws Repository ────────────────────────────────
+
+
+@app.get("/documents")
+def list_society_documents(
+    category: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        if category and category.strip():
+            rows = conn.execute(
+                """
+                SELECT * FROM society_documents
+                WHERE society_id = ? AND category = ?
+                ORDER BY id DESC
+                """,
+                (user["society_id"], category.strip()),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM society_documents
+                WHERE society_id = ?
+                ORDER BY id DESC
+                """,
+                (user["society_id"],),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/documents")
+async def upload_society_document(
+    title: str = Form(...),
+    category: str = Form("Bylaws"),
+    description: str = Form(""),
+    file: UploadFile = File(...),
+    user: dict = Depends(require_committee),
+):
+    clean_title = title.strip()[:120]
+    if not clean_title:
+        raise HTTPException(status_code=400, detail="Document title is required.")
+
+    orig_name = os.path.basename(file.filename or "") or "document.pdf"
+    ext = os.path.splitext(orig_name)[1].lower()
+    if ext not in ALLOWED_DOC_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file type. Allowed: PDF, PNG, JPG, WEBP, TXT, DOC, DOCX.",
+        )
+
+    data = await file.read()
+    if not data or len(data) > MAX_DOC_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="Document file must be non-empty and under 10 MB.",
+        )
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    stored_name = f"doc_{uuid.uuid4().hex[:12]}{ext}"
+    dest = os.path.join(UPLOAD_DIR, stored_name)
+    with open(dest, "wb") as f:
+        f.write(data)
+
+    file_url = f"/uploads/{stored_name}"
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO society_documents
+                (society_id, title, category, description, file_name, file_url, file_size, uploaded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user["society_id"],
+                clean_title,
+                (category.strip() or "Bylaws")[:40],
+                description.strip()[:400],
+                orig_name,
+                file_url,
+                len(data),
+                user["familyname"],
+                _today_iso(),
+            ),
+        )
+        doc_id = cur.lastrowid
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM society_documents WHERE id = ?", (doc_id,)
+        ).fetchone()
+    return dict(row)
+
+
+@app.delete("/documents/{doc_id}")
+def delete_society_document(
+    doc_id: int,
+    user: dict = Depends(require_committee),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id, file_url FROM society_documents WHERE id = ? AND society_id = ?",
+            (doc_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        conn.execute(
+            "DELETE FROM society_documents WHERE id = ?", (doc_id,)
+        )
+        conn.commit()
+
+    fname = os.path.basename(row["file_url"] or "")
+    if fname:
+        path = os.path.join(UPLOAD_DIR, fname)
+        if os.path.isfile(path):
+            os.remove(path)
+    return {"response": "deleted"}

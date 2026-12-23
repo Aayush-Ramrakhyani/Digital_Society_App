@@ -10,6 +10,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'api_service.dart';
+import 'document_vault_view.dart';
 import 'models.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
@@ -23,7 +24,7 @@ class CommunityHubPage extends StatelessWidget {
     final g = context.griha;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Polls & Amenities'),
+        title: const Text('Community Hub'),
         flexibleSpace: Container(decoration: g.headerDecoration),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
@@ -45,7 +46,7 @@ class CommunityHubBody extends StatefulWidget {
 }
 
 class _CommunityHubBodyState extends State<CommunityHubBody> {
-  int _section = 0; // 0 = Polls, 1 = Amenities
+  int _section = 0; // 0 = Polls, 1 = Amenities, 2 = Document Vault
   List<SocietyPoll> _polls = [];
   List<Amenity> _amenities = [];
   List<AmenityBooking> _bookings = [];
@@ -413,16 +414,22 @@ class _CommunityHubBodyState extends State<CommunityHubBody> {
           child: SizedBox(
             width: double.infinity,
             child: SegmentedButton<int>(
+              showSelectedIcon: false,
               segments: const [
                 ButtonSegment(
                   value: 0,
-                  label: Text('Polls & Voting', style: TextStyle(fontSize: 12)),
-                  icon: Icon(Icons.how_to_vote_rounded, size: 16),
+                  label: Text('Polls', style: TextStyle(fontSize: 11.5)),
+                  icon: Icon(Icons.how_to_vote_rounded, size: 15),
                 ),
                 ButtonSegment(
                   value: 1,
-                  label: Text('Amenity Booking', style: TextStyle(fontSize: 12)),
-                  icon: Icon(Icons.event_available_rounded, size: 16),
+                  label: Text('Amenities', style: TextStyle(fontSize: 11.5)),
+                  icon: Icon(Icons.event_available_rounded, size: 15),
+                ),
+                ButtonSegment(
+                  value: 2,
+                  label: Text('Docs', style: TextStyle(fontSize: 11.5)),
+                  icon: Icon(Icons.folder_copy_rounded, size: 15),
                 ),
               ],
               selected: {_section},
@@ -431,16 +438,18 @@ class _CommunityHubBodyState extends State<CommunityHubBody> {
           ),
         ),
         Expanded(
-          child: _loading
-              ? const GrihaShimmerList(itemCount: 3, cardHeight: 124)
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: _error != null
-                      ? GrihaErrorState(message: _error!, onRetry: _load)
-                      : _section == 0
-                          ? _buildPollsList()
-                          : _buildAmenitiesList(),
-                ),
+          child: _section == 2
+              ? DocumentVaultView(member: widget.member)
+              : _loading
+                  ? const GrihaShimmerList(itemCount: 3, cardHeight: 124)
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: _error != null
+                          ? GrihaErrorState(message: _error!, onRetry: _load)
+                          : _section == 0
+                              ? _buildPollsList()
+                              : _buildAmenitiesList(),
+                    ),
         ),
       ],
     );

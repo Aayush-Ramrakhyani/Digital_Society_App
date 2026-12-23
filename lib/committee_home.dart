@@ -124,7 +124,7 @@ class _CommitteeHomeState extends State<CommitteeHome> {
           ),
           IconButton(
             icon: const Icon(Icons.how_to_vote_rounded, color: Colors.white),
-            tooltip: 'Polls & Amenities',
+            tooltip: 'Polls, Amenities & Docs',
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(

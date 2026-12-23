@@ -567,4 +567,65 @@ void main() {
     final alerts = await ApiService.getSosAlerts();
     expect(alerts.single.category, 'Medical');
   });
+
+  test('document vault upload, category filter and deletion work', () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/documents' && req.method == 'POST') {
+          return http.Response(
+            jsonEncode({
+              'id': 4,
+              'title': 'Society Bylaws 2026',
+              'category': 'Bylaws',
+              'description': 'Cooperative bylaws',
+              'file_name': 'bylaws.pdf',
+              'file_url': '/uploads/doc_abc.pdf',
+              'file_size': 1024,
+              'uploaded_by': 'Secretary',
+              'created_at': '2026-12-23',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/documents' && req.method == 'GET') {
+          expect(req.url.queryParameters['category'], 'Bylaws');
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 4,
+                'title': 'Society Bylaws 2026',
+                'category': 'Bylaws',
+                'description': 'Cooperative bylaws',
+                'file_name': 'bylaws.pdf',
+                'file_url': '/uploads/doc_abc.pdf',
+                'file_size': 1024,
+                'uploaded_by': 'Secretary',
+                'created_at': '2026-12-23',
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/documents/4' && req.method == 'DELETE') {
+          return http.Response(jsonEncode({'response': 'deleted'}), 200);
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final uploaded = await ApiService.uploadDocument(
+      title: 'Society Bylaws 2026',
+      category: 'Bylaws',
+      description: 'Cooperative bylaws',
+      bytes: Uint8List.fromList([1, 2, 3]),
+      filename: 'bylaws.pdf',
+    );
+    expect(uploaded.title, 'Society Bylaws 2026');
+    expect(uploaded.formattedSize, '1.0 KB');
+
+    final docs = await ApiService.getDocuments(category: 'Bylaws');
+    expect(docs.single.fileUrl, '/uploads/doc_abc.pdf');
+
+    await ApiService.deleteDocument(4);
+  });
 }
