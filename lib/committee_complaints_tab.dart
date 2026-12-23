@@ -14,7 +14,8 @@ import 'theme.dart';
 import 'widgets/griha_widgets.dart';
 
 class CommitteeComplaintsTab extends StatefulWidget {
-  const CommitteeComplaintsTab({super.key});
+  final MemberCredential? member;
+  const CommitteeComplaintsTab({super.key, this.member});
 
   @override
   State<CommitteeComplaintsTab> createState() =>
@@ -23,6 +24,7 @@ class CommitteeComplaintsTab extends StatefulWidget {
 
 class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
   final _searchCtrl = TextEditingController();
+  bool get _canManage => widget.member?.canManageComplaints ?? true;
   List<Complaint> _complaints = [];
   List<Complaint> _filtered = [];
   bool _loading = true;
@@ -131,7 +133,11 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _UpdateSheet(complaint: c, onSaved: load),
+      builder: (_) => _UpdateSheet(
+        complaint: c,
+        readOnly: !_canManage,
+        onSaved: load,
+      ),
     );
   }
 
@@ -140,6 +146,29 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
     final g = context.griha;
     return Column(
       children: [
+        if (!_canManage)
+          Container(
+            width: double.infinity,
+            color: g.warningBg,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Icon(Icons.visibility_outlined,
+                    size: 16, color: g.warningFg),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'View Only · Complaints are triaged by Secretary, Joint Sec & Facility',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: g.warningFg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         GrihaSearchHeader(
           controller: _searchCtrl,
           hintText: 'Search complaint or house no...',
@@ -307,7 +336,7 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
                                             ],
                                             const Spacer(),
                                             Text(
-                                              'Update',
+                                              _canManage ? 'Update' : 'Details',
                                               style: TextStyle(
                                                 fontSize: 11.5,
                                                 fontWeight: FontWeight.w600,
@@ -335,8 +364,13 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
 
 class _UpdateSheet extends StatefulWidget {
   final Complaint complaint;
+  final bool readOnly;
   final VoidCallback onSaved;
-  const _UpdateSheet({required this.complaint, required this.onSaved});
+  const _UpdateSheet({
+    required this.complaint,
+    this.readOnly = false,
+    required this.onSaved,
+  });
 
   @override
   State<_UpdateSheet> createState() => _UpdateSheetState();
@@ -526,33 +560,38 @@ class _UpdateSheetState extends State<_UpdateSheet> {
             ],
             const SizedBox(height: 18),
             Text(
-              'Status',
+              widget.readOnly
+                  ? 'Resolution Status: ${widget.complaint.status}'
+                  : 'Status',
               style: TextStyle(
                 fontWeight: FontWeight.w600,
                 color: g.textPrimary,
               ),
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: ['Pending', 'In Progress', 'Resolved'].map((s) {
-                final sel = _status == s;
-                return ChoiceChip(
-                  label: Text(s),
-                  selected: sel,
-                  onSelected: (_) => setState(() => _status = s),
-                  selectedColor: _chipBg(g, s),
-                  labelStyle: TextStyle(
-                    color: sel ? _chipFg(g, s) : g.textSecondary,
-                    fontWeight: sel ? FontWeight.w600 : FontWeight.normal,
-                    fontSize: 12,
-                  ),
-                );
-              }).toList(),
-            ),
+            if (!widget.readOnly) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: ['Pending', 'In Progress', 'Resolved'].map((s) {
+                  final sel = _status == s;
+                  return ChoiceChip(
+                    label: Text(s),
+                    selected: sel,
+                    onSelected: (_) => setState(() => _status = s),
+                    selectedColor: _chipBg(g, s),
+                    labelStyle: TextStyle(
+                      color: sel ? _chipFg(g, s) : g.textSecondary,
+                      fontWeight: sel ? FontWeight.w600 : FontWeight.normal,
+                      fontSize: 12,
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _actionCtrl,
+              readOnly: widget.readOnly,
               maxLines: 2,
               decoration: InputDecoration(
                 labelText: 'Action Taken',
@@ -564,6 +603,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
             const SizedBox(height: 12),
             TextField(
               controller: _feedbackCtrl,
+              readOnly: widget.readOnly,
               maxLines: 2,
               decoration: InputDecoration(
                 labelText: 'Feedback / Remarks',
@@ -573,32 +613,41 @@ class _UpdateSheetState extends State<_UpdateSheet> {
               ),
             ),
             const SizedBox(height: 22),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancel'),
-                  ),
+            if (widget.readOnly)
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Close'),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: _saving ? null : _save,
-                    child: _saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : const Text('Save Changes'),
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Cancel'),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _saving ? null : _save,
+                      child: _saving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Text('Save Changes'),
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ),

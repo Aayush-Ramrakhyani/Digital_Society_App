@@ -19,7 +19,12 @@ import 'widgets/griha_widgets.dart';
 
 class CommunityHubPage extends StatelessWidget {
   final MemberCredential member;
-  const CommunityHubPage({super.key, required this.member});
+  final int initialSection;
+  const CommunityHubPage({
+    super.key,
+    required this.member,
+    this.initialSection = 0,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -45,21 +50,29 @@ class CommunityHubPage extends StatelessWidget {
           const ThemeToggleButton(),
         ],
       ),
-      body: CommunityHubBody(member: member),
+      body: CommunityHubBody(
+        member: member,
+        initialSection: initialSection,
+      ),
     );
   }
 }
 
 class CommunityHubBody extends StatefulWidget {
   final MemberCredential member;
-  const CommunityHubBody({super.key, required this.member});
+  final int initialSection;
+  const CommunityHubBody({
+    super.key,
+    required this.member,
+    this.initialSection = 0,
+  });
 
   @override
   State<CommunityHubBody> createState() => _CommunityHubBodyState();
 }
 
 class _CommunityHubBodyState extends State<CommunityHubBody> {
-  int _section = 0; // 0 = Polls, 1 = Amenities, 2 = Docs, 3 = Market
+  late int _section = widget.initialSection; // 0=Polls, 1=Spaces, 2=Docs, 3=Market
   List<SocietyPoll> _polls = [];
   List<Amenity> _amenities = [];
   List<AmenityBooking> _bookings = [];
@@ -480,7 +493,7 @@ class _CommunityHubBodyState extends State<CommunityHubBody> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
       children: [
-        if (widget.member.isCommittee) ...[
+        if (widget.member.canManagePollsAmenities) ...[
           ElevatedButton.icon(
             onPressed: _openCreatePollSheet,
             icon: const Icon(Icons.add_rounded),
@@ -608,7 +621,7 @@ class _CommunityHubBodyState extends State<CommunityHubBody> {
                           ),
                         );
                       }),
-                      if (widget.member.isCommittee)
+                      if (widget.member.canManagePollsAmenities)
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
@@ -692,7 +705,7 @@ class _CommunityHubBodyState extends State<CommunityHubBody> {
           )
         else
           ..._bookings.map((b) {
-            final canCancel = widget.member.isCommittee ||
+            final canCancel = widget.member.canManagePollsAmenities ||
                 b.houseno.toUpperCase() == widget.member.houseno.toUpperCase();
             return Card(
               margin: const EdgeInsets.only(bottom: 10),

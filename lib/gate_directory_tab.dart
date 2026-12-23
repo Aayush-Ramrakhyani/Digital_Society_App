@@ -96,7 +96,7 @@ class _GateDirectoryTabState extends State<GateDirectoryTab> {
               StaffDirectoryView(member: widget.member),
               VehicleRegistryView(member: widget.member),
               ContactsDirectoryView(
-                isCommittee: widget.member.isCommittee,
+                isCommittee: widget.member.canManageContacts,
                 member: widget.member,
               ),
             ],

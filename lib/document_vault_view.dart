@@ -220,7 +220,10 @@ class _DocumentVaultViewState extends State<DocumentVaultView> {
     final descCtrl = TextEditingController();
     final pathCtrl = TextEditingController();
     final memoCtrl = TextEditingController();
-    String category = _kDocCategories.first;
+    final auditOnly =
+        !widget.member.canManageAllDocuments && widget.member.isTreasurer;
+    final allowedCats = auditOnly ? const ['Audit Reports'] : _kDocCategories;
+    String category = allowedCats.first;
     bool composeTextMode = false;
     Uint8List? pickedBytes;
     String? pickedName;
@@ -264,7 +267,9 @@ class _DocumentVaultViewState extends State<DocumentVaultView> {
                   style: AppTheme.display(ctx, size: 19),
                 ),
                 Text(
-                  'Publish bylaws, AGM minutes, NOC forms & circulars for residents',
+                  auditOnly
+                      ? 'Treasurer uploads financial & Audit Reports; Bylaws require Secretary or Chairman'
+                      : 'Publish bylaws, AGM minutes, NOC forms & circulars for residents',
                   style: TextStyle(fontSize: 12, color: g.textSecondary),
                 ),
                 const SizedBox(height: 14),
@@ -280,7 +285,7 @@ class _DocumentVaultViewState extends State<DocumentVaultView> {
                 Wrap(
                   spacing: 8,
                   runSpacing: 4,
-                  children: _kDocCategories.map((cat) {
+                  children: allowedCats.map((cat) {
                     return ChoiceChip(
                       label: Text(cat),
                       selected: category == cat,
@@ -476,9 +481,12 @@ class _DocumentVaultViewState extends State<DocumentVaultView> {
           controller: _searchCtrl,
           hintText: 'Search bylaws, AGM minutes, forms...',
           onChanged: (_) => setState(() {}),
-          trailingAction: widget.member.isCommittee
+          trailingAction: widget.member.canManageAuditDocuments
               ? Tooltip(
-                  message: 'Upload document',
+                  message: widget.member.isTreasurer &&
+                          !widget.member.canManageAllDocuments
+                      ? 'Upload Audit Report'
+                      : 'Upload document',
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
                     onTap: _openUploadSheet,
@@ -624,7 +632,9 @@ class _DocumentVaultViewState extends State<DocumentVaultView> {
                                             ),
                                             onPressed: () => _openDocument(d),
                                           ),
-                                          if (widget.member.isCommittee)
+                                          if (widget.member.canManageAllDocuments ||
+                                              (widget.member.isTreasurer &&
+                                                  d.category == 'Audit Reports'))
                                             IconButton(
                                               tooltip: 'Delete document',
                                               icon: Icon(

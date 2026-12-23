@@ -166,16 +166,30 @@ def test_amenity_booking_prevents_conflicts(ctx):
 def test_multi_society_isolation_and_sqlite_backup(ctx, tmp_path):
     client, comm_headers, _ = ctx
 
-    # Create second society and a member in it
+    # Secretary cannot create societies or run backups (Chairman only)
     assert client.post(
         "/societies",
         headers=comm_headers,
+        json={"id": "SKYLINE", "name": "Skyline Towers", "city": "Ahmedabad"},
+    ).status_code == 403
+    assert client.post("/admin/backup", headers=comm_headers).status_code == 403
+
+    chair_token = client.post(
+        "/login",
+        json={"houseno": "C001", "password": "chairman123"},
+    ).json()["access_token"]
+    chair_headers = {"Authorization": f"Bearer {chair_token}"}
+
+    # Chairman creates second society and a member in it
+    assert client.post(
+        "/societies",
+        headers=chair_headers,
         json={"id": "SKYLINE", "name": "Skyline Towers", "city": "Ahmedabad"},
     ).status_code == 200
 
     assert client.post(
         "/members",
-        headers=comm_headers,
+        headers=chair_headers,
         json={
             "houseno": "X101",
             "familyname": "Kapoor",
@@ -202,8 +216,8 @@ def test_multi_society_isolation_and_sqlite_backup(ctx, tmp_path):
     sky_notices = client.get("/notices", headers=sky_headers).json()
     assert all(n["head"] != "Default Only" for n in sky_notices)
 
-    # Backup creates a valid readable SQLite snapshot
-    backup_res = client.post("/admin/backup", headers=comm_headers)
+    # Backup creates a valid readable SQLite snapshot for Chairman
+    backup_res = client.post("/admin/backup", headers=chair_headers)
     assert backup_res.status_code == 200
     b_info = backup_res.json()
     assert b_info["size_bytes"] > 0

@@ -10,8 +10,6 @@
 import 'package:flutter/material.dart';
 import 'api_service.dart';
 import 'asset_tracker_page.dart';
-import 'community_hub_tab.dart';
-import 'gate_directory_tab.dart';
 import 'models.dart';
 import 'sos_widgets.dart';
 import 'theme.dart';
@@ -19,7 +17,7 @@ import 'widgets/griha_widgets.dart';
 
 class CommitteeDashboardTab extends StatefulWidget {
   final MemberCredential member;
-  final void Function(int tabIndex, {String? complaintFilter})? onNavigateTab;
+  final void Function(String section, {String? complaintFilter})? onOpenSection;
   final VoidCallback? onQuickAddNotice;
   final VoidCallback? onQuickAddFamily;
   final VoidCallback? onSosUpdated;
@@ -27,7 +25,7 @@ class CommitteeDashboardTab extends StatefulWidget {
   const CommitteeDashboardTab({
     super.key,
     required this.member,
-    this.onNavigateTab,
+    this.onOpenSection,
     this.onQuickAddNotice,
     this.onQuickAddFamily,
     this.onSosUpdated,
@@ -147,13 +145,21 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Text(
-                            widget.member.role.toUpperCase(),
+                            widget.member.roleDisplayTitle.toUpperCase(),
                             style: const TextStyle(
                               color: Color(0xFF1C1917),
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.8,
                             ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          widget.member.roleResponsibilitySummary,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.82),
+                            fontSize: 11.5,
                           ),
                         ),
                       ],
@@ -183,41 +189,47 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
           ),
           const SizedBox(height: 16),
 
-          // Quick Action Strip
+          // Role-Tailored Quick Action Strip
           SizedBox(
             height: 42,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
-                _QuickActionPill(
-                  icon: Icons.campaign_rounded,
-                  label: 'Post Notice',
-                  color: g.info,
-                  onTap: widget.onQuickAddNotice ??
-                      () => widget.onNavigateTab?.call(3),
-                ),
-                const SizedBox(width: 8),
-                _QuickActionPill(
-                  icon: Icons.person_add_rounded,
-                  label: 'Add Family',
-                  color: g.primary,
-                  onTap: widget.onQuickAddFamily ??
-                      () => widget.onNavigateTab?.call(1),
-                ),
-                const SizedBox(width: 8),
+                if (widget.member.canManageNotices) ...[
+                  _QuickActionPill(
+                    icon: Icons.campaign_rounded,
+                    label: 'Post Notice',
+                    color: g.info,
+                    onTap: widget.onQuickAddNotice ??
+                        () => widget.onOpenSection?.call('notices'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                if (widget.member.canManageMembers) ...[
+                  _QuickActionPill(
+                    icon: Icons.person_add_rounded,
+                    label: 'Add Family',
+                    color: g.primary,
+                    onTap: widget.onQuickAddFamily ??
+                        () => widget.onOpenSection?.call('members'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 _QuickActionPill(
                   icon: Icons.report_problem_rounded,
                   label: 'Pending Issues',
                   color: g.danger,
-                  onTap: () => widget.onNavigateTab
-                      ?.call(2, complaintFilter: 'Pending'),
+                  onTap: () => widget.onOpenSection
+                      ?.call('complaints', complaintFilter: 'Pending'),
                 ),
                 const SizedBox(width: 8),
                 _QuickActionPill(
                   icon: Icons.account_balance_wallet_rounded,
-                  label: 'Fee Ledger',
+                  label: widget.member.canManageFinance
+                      ? 'Dues & Penalties'
+                      : 'Fee Ledger',
                   color: g.warningFg,
-                  onTap: () => widget.onNavigateTab?.call(4),
+                  onTap: () => widget.onOpenSection?.call('fees'),
                 ),
                 const SizedBox(width: 8),
                 _QuickActionPill(
@@ -233,24 +245,16 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                 const SizedBox(width: 8),
                 _QuickActionPill(
                   icon: Icons.security_rounded,
-                  label: 'Gate & SOS',
+                  label: 'Gate & Staff',
                   color: g.success,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => GateDirectoryPage(member: widget.member),
-                    ),
-                  ),
+                  onTap: () => widget.onOpenSection?.call('gate'),
                 ),
                 const SizedBox(width: 8),
                 _QuickActionPill(
                   icon: Icons.how_to_vote_rounded,
-                  label: 'Polls & Docs',
+                  label: 'Hub & Vault',
                   color: g.primary,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CommunityHubPage(member: widget.member),
-                    ),
-                  ),
+                  onTap: () => widget.onOpenSection?.call('hub'),
                 ),
                 const SizedBox(width: 8),
                 _QuickActionPill(
@@ -267,33 +271,35 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                     if (mounted) load();
                   },
                 ),
-                const SizedBox(width: 8),
-                _QuickActionPill(
-                  icon: Icons.backup_rounded,
-                  label: 'DB Backup',
-                  color: g.info,
-                  onTap: () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    try {
-                      final b = await ApiService.createBackup();
-                      if (!context.mounted) return;
-                      final kb = ((b['size_bytes'] as num? ?? 0) / 1024)
-                          .toStringAsFixed(1);
-                      show3DSuccessDialog(
-                        context,
-                        title: 'Backup Created',
-                        subtitle: '${b['filename']} ($kb KB)',
-                      );
-                    } catch (e) {
-                      messenger.showSnackBar(
-                        SnackBar(
-                          content: Text(ApiService.friendlyError(e)),
-                          backgroundColor: g.danger,
-                        ),
-                      );
-                    }
-                  },
-                ),
+                if (widget.member.canManageExecutiveAdmin) ...[
+                  const SizedBox(width: 8),
+                  _QuickActionPill(
+                    icon: Icons.backup_rounded,
+                    label: 'DB Backup',
+                    color: g.info,
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        final b = await ApiService.createBackup();
+                        if (!context.mounted) return;
+                        final kb = ((b['size_bytes'] as num? ?? 0) / 1024)
+                            .toStringAsFixed(1);
+                        show3DSuccessDialog(
+                          context,
+                          title: 'Backup Created',
+                          subtitle: '${b['filename']} ($kb KB)',
+                        );
+                      } catch (e) {
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(ApiService.friendlyError(e)),
+                            backgroundColor: g.danger,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ],
               ],
             ),
           ),
@@ -407,7 +413,7 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                     icon: Icons.people_rounded,
                     color: g.primary,
                     bg: g.primary.withValues(alpha: 0.12),
-                    onTap: () => widget.onNavigateTab?.call(1),
+                    onTap: () => widget.onOpenSection?.call('members'),
                   ),
                 ),
                 Entrance3D(
@@ -418,8 +424,8 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                     icon: Icons.report_problem_rounded,
                     color: g.danger,
                     bg: g.dangerBg,
-                    onTap: () => widget.onNavigateTab
-                        ?.call(2, complaintFilter: 'Pending'),
+                    onTap: () => widget.onOpenSection
+                        ?.call('complaints', complaintFilter: 'Pending'),
                   ),
                 ),
                 Entrance3D(
@@ -430,7 +436,7 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                     icon: Icons.campaign_rounded,
                     color: g.info,
                     bg: g.infoBg,
-                    onTap: () => widget.onNavigateTab?.call(3),
+                    onTap: () => widget.onOpenSection?.call('notices'),
                   ),
                 ),
                 Entrance3D(
@@ -441,7 +447,7 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                     icon: Icons.account_balance_wallet_rounded,
                     color: g.warningFg,
                     bg: g.warningBg,
-                    onTap: () => widget.onNavigateTab?.call(4),
+                    onTap: () => widget.onOpenSection?.call('fees'),
                   ),
                 ),
               ],
@@ -465,7 +471,7 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                 ),
                 const Spacer(),
                 TextButton(
-                  onPressed: () => widget.onNavigateTab?.call(3),
+                  onPressed: () => widget.onOpenSection?.call('notices'),
                   child: const Text('View all'),
                 ),
               ],

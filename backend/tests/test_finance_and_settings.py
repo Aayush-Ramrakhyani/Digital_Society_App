@@ -18,22 +18,28 @@ def ctx(tmp_path, monkeypatch):
     main.init_db()
     client = TestClient(main.app)
 
+    sec_token = client.post(
+        "/login",
+        json={"houseno": "S001", "password": "secretary123"},
+    ).json()["access_token"]
+    sec_headers = {"Authorization": f"Bearer {sec_token}"}
+
+    client.post(
+        "/members",
+        headers=sec_headers,
+        json={"houseno": "A101", "familyname": "Sharma", "password": "pass123"},
+    )
+    client.post(
+        "/members",
+        headers=sec_headers,
+        json={"houseno": "B202", "familyname": "Patel", "password": "pass456"},
+    )
+
     treasurer_token = client.post(
         "/login",
         json={"houseno": "T001", "password": "treasurer123"},
     ).json()["access_token"]
     comm_headers = {"Authorization": f"Bearer {treasurer_token}"}
-
-    client.post(
-        "/members",
-        headers=comm_headers,
-        json={"houseno": "A101", "familyname": "Sharma", "password": "pass123"},
-    )
-    client.post(
-        "/members",
-        headers=comm_headers,
-        json={"houseno": "B202", "familyname": "Patel", "password": "pass456"},
-    )
 
     res_token = client.post(
         "/login",

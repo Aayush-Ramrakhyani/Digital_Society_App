@@ -418,8 +418,8 @@ class _MarketplaceViewState extends State<MarketplaceView> {
                                 final p = items[i];
                                 final isOwner =
                                     p.houseno.toUpperCase() == myHouse;
-                                final canManage =
-                                    isOwner || widget.member.isCommittee;
+                                final canManage = isOwner ||
+                                    widget.member.canModerateMarketplace;
                                 final statusColor = p.isOpen
                                     ? g.success
                                     : p.status == 'Claimed'

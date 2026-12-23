@@ -15,7 +15,20 @@ load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
 logger = logging.getLogger("griha.auth")
 
-COMMITTEE_ROLES = frozenset({"chairman", "secretary", "treasurer"})
+COMMITTEE_ROLES = frozenset({
+    "chairman",
+    "secretary",
+    "treasurer",
+    "joint_secretary",
+    "facility",
+})
+CHAIRMAN_ROLES = frozenset({"chairman"})
+ADMIN_ROLES = frozenset({"chairman", "secretary"})
+FINANCE_ROLES = frozenset({"chairman", "treasurer"})
+GOVERNANCE_ROLES = frozenset({"chairman", "secretary", "joint_secretary"})
+OPERATIONS_ROLES = frozenset({"chairman", "secretary", "joint_secretary", "facility"})
+ASSET_ROLES = frozenset({"chairman", "secretary", "treasurer", "facility"})
+CONTACTS_ROLES = frozenset({"chairman", "secretary", "facility"})
 GUARD_ROLES = frozenset({"guard"})
 ALL_ROLES = COMMITTEE_ROLES | GUARD_ROLES | {"member"}
 JWT_ALGORITHM = "HS256"

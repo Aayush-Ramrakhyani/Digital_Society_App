@@ -17,7 +17,8 @@ import 'theme.dart';
 import 'widgets/griha_widgets.dart';
 
 class CommitteeMaintenanceTab extends StatefulWidget {
-  const CommitteeMaintenanceTab({super.key});
+  final MemberCredential? member;
+  const CommitteeMaintenanceTab({super.key, this.member});
 
   @override
   State<CommitteeMaintenanceTab> createState() =>
@@ -26,6 +27,7 @@ class CommitteeMaintenanceTab extends StatefulWidget {
 
 class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
   final _searchCtrl = TextEditingController();
+  bool get _canManageFinance => widget.member?.canManageFinance ?? true;
   List<Maintenance> _records = [];
   List<Maintenance> _filtered = [];
   List<SocietyExpense> _expenses = [];
@@ -500,25 +502,50 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
                         setState(() => _section = s.first),
                   ),
                 ),
-                const SizedBox(width: 4),
-                IconButton(
-                  tooltip: 'Apply Overdue Late Penalties',
-                  icon: Icon(Icons.gavel_rounded, color: g.warningFg),
-                  onPressed: _applyLatePenalties,
-                ),
-                IconButton(
-                  tooltip: 'Export CSV Ledger',
-                  icon: Icon(Icons.download_rounded, color: g.primary),
-                  onPressed: _exportCsv,
-                ),
-                IconButton(
-                  tooltip: 'Society Payment & Penalty Settings',
-                  icon: Icon(Icons.tune_rounded, color: g.primary),
-                  onPressed: _openSettingsSheet,
-                ),
+                if (_canManageFinance) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Apply Overdue Late Penalties',
+                    icon: Icon(Icons.gavel_rounded, color: g.warningFg),
+                    onPressed: _applyLatePenalties,
+                  ),
+                  IconButton(
+                    tooltip: 'Export CSV Ledger',
+                    icon: Icon(Icons.download_rounded, color: g.primary),
+                    onPressed: _exportCsv,
+                  ),
+                  IconButton(
+                    tooltip: 'Society Payment & Penalty Settings',
+                    icon: Icon(Icons.tune_rounded, color: g.primary),
+                    onPressed: _openSettingsSheet,
+                  ),
+                ],
               ],
             ),
           ),
+          if (!_canManageFinance)
+            Container(
+              width: double.infinity,
+              color: g.warningBg,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.visibility_outlined,
+                      size: 16, color: g.warningFg),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'View Only · Billing, penalties & expenses managed by Treasurer & Chairman',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: g.warningFg,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
           if (_section == 0) ...[
             GrihaSearchHeader(
@@ -644,6 +671,7 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
                                       index: i,
                                       child: _CommitteeFeeCard(
                                         m: m,
+                                        readOnly: !_canManageFinance,
                                         onMarkPaid: () => _markPaid(m),
                                         onReject: () => _rejectVerifying(m),
                                         onWaivePenalty: () => _waivePenalty(m),
@@ -668,11 +696,13 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
           ],
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _section == 0 ? _showAddSheet : _showAddExpenseSheet,
-        icon: const Icon(Icons.add_rounded),
-        label: Text(_section == 0 ? 'Add Record' : 'Add Expense'),
-      ),
+      floatingActionButton: _canManageFinance
+          ? FloatingActionButton.extended(
+              onPressed: _section == 0 ? _showAddSheet : _showAddExpenseSheet,
+              icon: const Icon(Icons.add_rounded),
+              label: Text(_section == 0 ? 'Add Record' : 'Add Expense'),
+            )
+          : null,
     );
   }
 
@@ -835,12 +865,13 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
                           ),
                         ),
                       ),
-                      IconButton(
-                        tooltip: 'Delete expense',
-                        icon: Icon(Icons.delete_outline_rounded,
-                            size: 18, color: g.danger),
-                        onPressed: () => _deleteExpense(exp),
-                      ),
+                      if (_canManageFinance)
+                        IconButton(
+                          tooltip: 'Delete expense',
+                          icon: Icon(Icons.delete_outline_rounded,
+                              size: 18, color: g.danger),
+                          onPressed: () => _deleteExpense(exp),
+                        ),
                     ],
                   ),
                 ),
@@ -899,6 +930,7 @@ class _FinanceStatChip extends StatelessWidget {
 
 class _CommitteeFeeCard extends StatelessWidget {
   final Maintenance m;
+  final bool readOnly;
   final VoidCallback onMarkPaid;
   final VoidCallback onReject;
   final VoidCallback onWaivePenalty;
@@ -906,6 +938,7 @@ class _CommitteeFeeCard extends StatelessWidget {
 
   const _CommitteeFeeCard({
     required this.m,
+    this.readOnly = false,
     required this.onMarkPaid,
     required this.onReject,
     required this.onWaivePenalty,
@@ -1004,7 +1037,7 @@ class _CommitteeFeeCard extends StatelessWidget {
                 ],
               ),
             ),
-            if (isVerifying) ...[
+            if (!readOnly && isVerifying) ...[
               IconButton(
                 tooltip: 'Reject proof',
                 icon: Icon(Icons.close_rounded, size: 19, color: g.danger),
@@ -1022,7 +1055,7 @@ class _CommitteeFeeCard extends StatelessWidget {
                 ),
                 child: const Text('Verify', style: TextStyle(fontSize: 11.5)),
               ),
-            ] else if (!isPaid) ...[
+            ] else if (!readOnly && !isPaid) ...[
               if (m.hasPenalty)
                 IconButton(
                   tooltip: 'Waive late fee',
@@ -1051,9 +1084,13 @@ class _CommitteeFeeCard extends StatelessWidget {
               ),
             ] else
               GrihaStatusBadge(
-                label: 'PAID',
-                color: g.success,
-                background: g.successBg,
+                label: isPaid
+                    ? 'PAID'
+                    : isVerifying
+                        ? 'VERIFYING'
+                        : 'PENDING',
+                color: statusColor,
+                background: statusBg,
               ),
           ],
         ),

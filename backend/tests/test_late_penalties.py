@@ -21,6 +21,7 @@ def test_late_payment_billing_rules_penalties_and_waive(tmp_path, monkeypatch):
     client = TestClient(backend_main.app)
 
     sec_h = _login(client, "S001", "secretary123")
+    treas_h = _login(client, "T001", "treasurer123")
     client.post(
         "/members",
         headers=sec_h,
@@ -33,10 +34,24 @@ def test_late_payment_billing_rules_penalties_and_waive(tmp_path, monkeypatch):
     )
     res_h = _login(client, "A101", "pass123")
 
-    # Configure percent-based rule: due day 10, 5d grace, 10% late fee
+    # Secretary cannot alter payment/penalty settings or trigger penalty runs
+    assert (
+        client.put("/settings", headers=sec_h, json={"due_day": 12}).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/maintenance/apply-penalties",
+            headers=sec_h,
+            json={"as_of_date": "2026-01-16"},
+        ).status_code
+        == 403
+    )
+
+    # Treasurer configures percent-based rule: due day 10, 5d grace, 10% late fee
     upd = client.put(
         "/settings",
-        headers=sec_h,
+        headers=treas_h,
         json={
             "due_day": 10,
             "grace_days": 5,
@@ -55,7 +70,7 @@ def test_late_payment_billing_rules_penalties_and_waive(tmp_path, monkeypatch):
     # Generate bulk bills for January 2026 -> due_date = 2026-01-10
     bulk = client.post(
         "/maintenance/bulk",
-        headers=sec_h,
+        headers=treas_h,
         json={"month": "January", "year": "2026", "amount": 2000},
     )
     assert bulk.status_code == 200, bulk.text
@@ -67,16 +82,16 @@ def test_late_payment_billing_rules_penalties_and_waive(tmp_path, monkeypatch):
     }
 
     # Mark B202 as Paid before overdue
-    bills = client.get("/maintenance", headers=sec_h).json()
+    bills = client.get("/maintenance", headers=treas_h).json()
     assert bills[0]["due_date"] == "2026-01-10"
     b202_id = next(b["id"] for b in bills if b["houseno"] == "B202")
     a101_id = next(b["id"] for b in bills if b["houseno"] == "A101")
-    client.put(f"/maintenance/{b202_id}", headers=sec_h, json={"status": "Paid"})
+    client.put(f"/maintenance/{b202_id}", headers=treas_h, json={"status": "Paid"})
 
     # Within grace window (2026-01-15 <= Jan 10 + 5d) -> 0 penalties applied
     within_grace = client.post(
         "/maintenance/apply-penalties",
-        headers=sec_h,
+        headers=treas_h,
         json={"as_of_date": "2026-01-15"},
     )
     assert within_grace.status_code == 200
@@ -95,7 +110,7 @@ def test_late_payment_billing_rules_penalties_and_waive(tmp_path, monkeypatch):
     # Past grace window (2026-01-16) -> A101 gets 10% (200) added; B202 skipped because Paid
     past_grace = client.post(
         "/maintenance/apply-penalties",
-        headers=sec_h,
+        headers=treas_h,
         json={"as_of_date": "2026-01-16"},
     )
     assert past_grace.status_code == 200
@@ -105,7 +120,7 @@ def test_late_payment_billing_rules_penalties_and_waive(tmp_path, monkeypatch):
     # Re-running does not double-charge
     again = client.post(
         "/maintenance/apply-penalties",
-        headers=sec_h,
+        headers=treas_h,
         json={"as_of_date": "2026-01-20"},
     )
     assert again.json()["updated"] == 0
@@ -121,14 +136,14 @@ def test_late_payment_billing_rules_penalties_and_waive(tmp_path, monkeypatch):
         client.post(f"/maintenance/{a101_id}/waive-penalty", headers=res_h).status_code
         == 403
     )
-    waive = client.post(f"/maintenance/{a101_id}/waive-penalty", headers=sec_h)
+    waive = client.post(f"/maintenance/{a101_id}/waive-penalty", headers=treas_h)
     assert waive.status_code == 200
     assert waive.json()["amount"] == 2000.0
 
     # Auto-penalty enabled mode accrues automatically on historical overdue bills
     client.put(
         "/settings",
-        headers=sec_h,
+        headers=treas_h,
         json={
             "late_fee_type": "flat",
             "late_fee_value": 150,

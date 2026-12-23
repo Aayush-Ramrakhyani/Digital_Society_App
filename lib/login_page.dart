@@ -538,9 +538,13 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           _GuideItem(
             icon: Icons.admin_panel_settings_rounded,
             color: g.accent,
-            title: 'Committee Members',
+            title: 'Committee Office-Bearers',
             body:
-                'Chairman, Secretary, and Treasurer credentials unlock the society dashboard, member directory, and maintenance ledger.',
+                '• Chairman (C001): Full society oversight, approvals & role appointments\n'
+                '• Secretary (S001): Members, notices, complaints & document vault\n'
+                '• Treasurer (T001): Dues, late penalties, expenses & audit reports\n'
+                '• Joint Secretary (J001): Community hub, notices & grievances\n'
+                '• Facility Head (F001): Assets & AMCs, gate, staff & complaints',
           ),
           const SizedBox(height: 12),
           _GuideItem(

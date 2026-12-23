@@ -17,9 +17,16 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from auth import (
+    ADMIN_ROLES,
     ALL_ROLES,
+    ASSET_ROLES,
+    CHAIRMAN_ROLES,
     COMMITTEE_ROLES,
+    CONTACTS_ROLES,
+    FINANCE_ROLES,
+    GOVERNANCE_ROLES,
     GUARD_ROLES,
+    OPERATIONS_ROLES,
     create_access_token,
     decode_access_token,
     hash_password,
@@ -641,6 +648,18 @@ def init_db() -> None:
                 os.getenv("GRIHA_DEFAULT_TREASURER_PW", "treasurer123"),
             ),
             (
+                "J001",
+                "Joint Secretary",
+                "joint_secretary",
+                os.getenv("GRIHA_DEFAULT_JOINT_SEC_PW", "jointsec123"),
+            ),
+            (
+                "F001",
+                "Facility Head",
+                "facility",
+                os.getenv("GRIHA_DEFAULT_FACILITY_PW", "facility123"),
+            ),
+            (
                 "G001",
                 "Main Gate Security",
                 "guard",
@@ -707,6 +726,69 @@ def require_committee(user: dict = Depends(get_current_user)) -> dict:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Committee access required.",
+        )
+    return user
+
+
+def require_chairman(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] not in CHAIRMAN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chairman authorization required.",
+        )
+    return user
+
+
+def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] not in ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chairman or Secretary access required for member administration.",
+        )
+    return user
+
+
+def require_finance(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] not in FINANCE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chairman or Treasurer access required for billing and finance.",
+        )
+    return user
+
+
+def require_governance(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] not in GOVERNANCE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chairman, Secretary, or Joint Secretary access required.",
+        )
+    return user
+
+
+def require_operations(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] not in OPERATIONS_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operations committee access required.",
+        )
+    return user
+
+
+def require_assets_manager(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] not in ASSET_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chairman, Secretary, Treasurer, or Facility Head access required.",
+        )
+    return user
+
+
+def require_contacts_manager(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] not in CONTACTS_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chairman, Secretary, or Facility Head access required.",
         )
     return user
 
@@ -1071,9 +1153,14 @@ def get_members(_: dict = Depends(require_committee)):
 
 
 @app.post("/members")
-def add_member(m: MemberCreate, user: dict = Depends(require_committee)):
+def add_member(m: MemberCreate, user: dict = Depends(require_admin)):
     houseno = m.houseno.strip().upper()
     role = m.role if m.role in ALL_ROLES else "member"
+    if role in COMMITTEE_ROLES and user["role"] not in CHAIRMAN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the Chairman can create committee office-bearer accounts.",
+        )
     society_id = (m.society_id or "").strip().upper() or user["society_id"]
     with db_session() as conn:
         try:
@@ -1104,16 +1191,27 @@ def add_member(m: MemberCreate, user: dict = Depends(require_committee)):
 def update_member(
     houseno: str,
     u: MemberUpdate,
-    _: dict = Depends(require_committee),
+    user: dict = Depends(require_admin),
 ):
+    target = houseno.strip().upper()
     updates = []
     params = []
     if u.familyname is not None and u.familyname.strip():
         updates.append("familyname = ?")
         params.append(u.familyname.strip())
     if u.role is not None:
+        if user["role"] not in CHAIRMAN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the Chairman can assign or change member roles.",
+            )
         if u.role not in ALL_ROLES:
             raise HTTPException(status_code=400, detail="Invalid role")
+        if target == user["houseno"].upper() and u.role != "chairman":
+            raise HTTPException(
+                status_code=400,
+                detail="Chairman cannot demote their own active account.",
+            )
         updates.append("role = ?")
         params.append(u.role)
     if u.password is not None:
@@ -1124,7 +1222,7 @@ def update_member(
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
 
-    params.append(houseno.strip().upper())
+    params.append(target)
     with db_session() as conn:
         cur = conn.execute(
             f"UPDATE members SET {', '.join(updates)} WHERE UPPER(houseno) = ?",
@@ -1139,7 +1237,7 @@ def update_member(
 @app.delete("/members/{houseno}")
 def delete_member(
     houseno: str,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_admin),
 ):
     target = houseno.strip().upper()
     if target == user["houseno"].upper():
@@ -1148,13 +1246,22 @@ def delete_member(
             detail="You cannot delete your own active account.",
         )
     with db_session() as conn:
-        cur = conn.execute(
+        existing = conn.execute(
+            "SELECT role FROM members WHERE UPPER(houseno) = ?",
+            (target,),
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Household not found")
+        if existing["role"] in COMMITTEE_ROLES and user["role"] not in CHAIRMAN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the Chairman can remove a committee office-bearer account.",
+            )
+        conn.execute(
             "DELETE FROM members WHERE UPPER(houseno) = ?",
             (target,),
         )
         conn.commit()
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Household not found")
     return {"response": "deleted"}
 
 
@@ -1227,7 +1334,7 @@ def get_member_details(
 @app.post("/family_members")
 def add_family_member(
     f: FamilyMemberCreate,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_admin),
 ):
     houseno = f.houseno.strip().upper()
     with db_session() as conn:
@@ -1253,7 +1360,7 @@ def add_family_member(
 def update_family_member(
     member_id: int,
     u: FamilyMemberUpdate,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_admin),
 ):
     updates = []
     params = []
@@ -1285,7 +1392,7 @@ def update_family_member(
 @app.delete("/family_members/{member_id}")
 def delete_family_member(
     member_id: int,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_admin),
 ):
     with db_session() as conn:
         row = conn.execute(
@@ -1335,7 +1442,7 @@ def get_notices(
 
 
 @app.post("/notices")
-def add_notice(n: NoticeCreate, user: dict = Depends(require_committee)):
+def add_notice(n: NoticeCreate, user: dict = Depends(require_governance)):
     notice_date = (n.date or "").strip() or _today_iso()
     with db_session() as conn:
         conn.execute(
@@ -1356,7 +1463,7 @@ def add_notice(n: NoticeCreate, user: dict = Depends(require_committee)):
 def update_notice(
     notice_id: int,
     u: NoticeUpdate,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_governance),
 ):
     updates = []
     params = []
@@ -1382,7 +1489,7 @@ def update_notice(
 
 
 @app.delete("/notices/{notice_id}")
-def delete_notice(notice_id: int, _: dict = Depends(require_committee)):
+def delete_notice(notice_id: int, _: dict = Depends(require_governance)):
     with db_session() as conn:
         cur = conn.execute("DELETE FROM notices WHERE id = ?", (notice_id,))
         conn.commit()
@@ -1576,7 +1683,7 @@ def serve_upload(filename: str):
 def update_complaint(
     complaint_id: int,
     u: ComplaintUpdate,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_operations),
 ):
     fields = u.model_fields_set
     updates = []
@@ -1823,7 +1930,7 @@ def get_maintenance(
 
 
 @app.get("/maintenance/export.csv")
-def export_maintenance_csv(_: dict = Depends(require_committee)):
+def export_maintenance_csv(_: dict = Depends(require_finance)):
     with db_session() as conn:
         rows = conn.execute("""
             SELECT ma.id, ma.houseno, m.familyname, ma.month, ma.year,
@@ -1900,7 +2007,7 @@ def get_member_maintenance(
 @app.post("/maintenance")
 def add_maintenance(
     m: MaintenanceCreate,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_finance),
 ):
     month_name, month_num = _resolve_month(m.month)
     houseno = m.houseno.strip().upper()
@@ -1944,7 +2051,7 @@ def add_maintenance(
 @app.post("/maintenance/bulk")
 def add_maintenance_bulk(
     b: BulkMaintenanceCreate,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_finance),
 ):
     month_name, month_num = _resolve_month(b.month)
     year = b.year.strip()
@@ -2010,7 +2117,7 @@ def add_maintenance_bulk(
 @app.post("/maintenance/apply-penalties")
 def apply_late_penalties(
     req: Optional[ApplyPenaltiesRequest] = None,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_finance),
 ):
     as_of = req.as_of_date if req is not None else None
     if as_of and as_of.strip():
@@ -2032,7 +2139,7 @@ def apply_late_penalties(
 @app.post("/maintenance/{maintenance_id}/waive-penalty")
 def waive_maintenance_penalty(
     maintenance_id: int,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_finance),
 ):
     with db_session() as conn:
         row = conn.execute(
@@ -2112,7 +2219,7 @@ def submit_maintenance_payment(
 def update_maintenance(
     maintenance_id: int,
     u: MaintenanceUpdate,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_finance),
 ):
     paid_date = u.paid_date
     txn_id = u.transaction_id
@@ -2141,7 +2248,7 @@ def update_maintenance(
 @app.delete("/maintenance/{maintenance_id}")
 def delete_maintenance(
     maintenance_id: int,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_finance),
 ):
     with db_session() as conn:
         cur = conn.execute("DELETE FROM maintenance WHERE id = ?", (maintenance_id,))
@@ -2174,7 +2281,7 @@ def get_settings(_: dict = Depends(get_current_user)):
 @app.put("/settings")
 def update_settings(
     u: SocietySettingsUpdate,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_finance),
 ):
     updates = []
     params = []
@@ -2260,7 +2367,7 @@ def get_expenses(
 @app.post("/expenses")
 def add_expense(
     e: ExpenseCreate,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_finance),
 ):
     expense_date = (e.date or "").strip() or _today_iso()
     with db_session() as conn:
@@ -2286,7 +2393,7 @@ def add_expense(
 @app.delete("/expenses/{expense_id}")
 def delete_expense(
     expense_id: int,
-    _: dict = Depends(require_committee),
+    _: dict = Depends(require_finance),
 ):
     with db_session() as conn:
         cur = conn.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
@@ -2646,7 +2753,7 @@ def get_contacts(_: dict = Depends(get_current_user)):
 
 
 @app.post("/contacts")
-def add_contact(c: ContactCreate, _: dict = Depends(require_committee)):
+def add_contact(c: ContactCreate, _: dict = Depends(require_contacts_manager)):
     with db_session() as conn:
         cur = conn.execute(
             """
@@ -2666,7 +2773,7 @@ def add_contact(c: ContactCreate, _: dict = Depends(require_committee)):
 
 
 @app.delete("/contacts/{contact_id}")
-def delete_contact(contact_id: int, _: dict = Depends(require_committee)):
+def delete_contact(contact_id: int, _: dict = Depends(require_contacts_manager)):
     with db_session() as conn:
         cur = conn.execute("DELETE FROM contacts WHERE id = ?", (contact_id,))
         conn.commit()
@@ -2718,7 +2825,7 @@ def get_societies():
 
 
 @app.post("/societies")
-def create_society(s: SocietyCreate, _: dict = Depends(require_committee)):
+def create_society(s: SocietyCreate, _: dict = Depends(require_chairman)):
     sid = s.id.strip().upper().replace(" ", "_")
     with db_session() as conn:
         try:
@@ -2780,7 +2887,7 @@ def get_polls(user: dict = Depends(get_current_user)):
 
 
 @app.post("/polls")
-def create_poll(p: PollCreate, user: dict = Depends(require_committee)):
+def create_poll(p: PollCreate, user: dict = Depends(require_governance)):
     cleaned_options = [o.strip() for o in p.options if o.strip()]
     if len(cleaned_options) < 2:
         raise HTTPException(
@@ -2843,7 +2950,7 @@ def cast_poll_vote(
 
 
 @app.put("/polls/{poll_id}/close")
-def close_poll(poll_id: int, user: dict = Depends(require_committee)):
+def close_poll(poll_id: int, user: dict = Depends(require_governance)):
     with db_session() as conn:
         cur = conn.execute(
             "UPDATE polls SET is_closed = 1 WHERE id = ? AND society_id = ?",
@@ -2856,7 +2963,7 @@ def close_poll(poll_id: int, user: dict = Depends(require_committee)):
 
 
 @app.delete("/polls/{poll_id}")
-def delete_poll(poll_id: int, user: dict = Depends(require_committee)):
+def delete_poll(poll_id: int, user: dict = Depends(require_governance)):
     with db_session() as conn:
         cur = conn.execute(
             "DELETE FROM polls WHERE id = ? AND society_id = ?",
@@ -2879,7 +2986,7 @@ def get_amenities(user: dict = Depends(get_current_user)):
 
 
 @app.post("/amenities")
-def create_amenity(a: AmenityCreate, user: dict = Depends(require_committee)):
+def create_amenity(a: AmenityCreate, user: dict = Depends(require_governance)):
     with db_session() as conn:
         cur = conn.execute(
             """
@@ -2971,7 +3078,7 @@ def cancel_booking(booking_id: int, user: dict = Depends(get_current_user)):
         if row is None:
             raise HTTPException(status_code=404, detail="Booking not found")
         if (
-            user["role"] not in COMMITTEE_ROLES
+            user["role"] not in GOVERNANCE_ROLES
             and row["houseno"].upper() != user["houseno"].upper()
         ):
             raise HTTPException(
@@ -2984,7 +3091,7 @@ def cancel_booking(booking_id: int, user: dict = Depends(get_current_user)):
 
 
 @app.post("/admin/backup")
-def create_sqlite_backup(_: dict = Depends(require_committee)):
+def create_sqlite_backup(_: dict = Depends(require_chairman)):
     os.makedirs(BACKUP_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     fname = f"society_backup_{stamp}.db"
@@ -3574,6 +3681,14 @@ async def upload_society_document(
     file: UploadFile = File(...),
     user: dict = Depends(require_committee),
 ):
+    clean_category = (category.strip() or "Bylaws")[:40]
+    if user["role"] not in GOVERNANCE_ROLES:
+        if not (user["role"] in FINANCE_ROLES and clean_category == "Audit Reports"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Treasurers can publish Audit Reports only; Bylaws and circulars require Secretary or Chairman.",
+            )
+
     clean_title = title.strip()[:120]
     if not clean_title:
         raise HTTPException(status_code=400, detail="Document title is required.")
@@ -3634,11 +3749,17 @@ def delete_society_document(
 ):
     with db_session() as conn:
         row = conn.execute(
-            "SELECT id, file_url FROM society_documents WHERE id = ? AND society_id = ?",
+            "SELECT id, category, file_url FROM society_documents WHERE id = ? AND society_id = ?",
             (doc_id, user["society_id"]),
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Document not found")
+        if user["role"] not in GOVERNANCE_ROLES:
+            if not (user["role"] in FINANCE_ROLES and row["category"] == "Audit Reports"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only Governance roles (or Treasurer for Audit Reports) can delete this document.",
+                )
         conn.execute(
             "DELETE FROM society_documents WHERE id = ?", (doc_id,)
         )
@@ -3791,7 +3912,7 @@ def list_assets(
 @app.post("/assets")
 def create_asset(
     a: AssetCreate,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_assets_manager),
 ):
     _parse_iso_date(a.amc_end)
     if a.amc_start.strip():
@@ -3837,7 +3958,7 @@ def create_asset(
 def update_asset(
     asset_id: int,
     u: AssetUpdate,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_assets_manager),
 ):
     fields = u.model_fields_set
     updates = []
@@ -3897,7 +4018,7 @@ def update_asset(
 def log_asset_service(
     asset_id: int,
     req: AssetServiceLogRequest,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_assets_manager),
 ):
     svc_date = (req.service_date or "").strip() or _today_iso()
     _parse_iso_date(svc_date)
@@ -3933,7 +4054,7 @@ def log_asset_service(
 @app.delete("/assets/{asset_id}")
 def delete_asset(
     asset_id: int,
-    user: dict = Depends(require_committee),
+    user: dict = Depends(require_assets_manager),
 ):
     with db_session() as conn:
         cur = conn.execute(
@@ -4050,12 +4171,12 @@ def update_marketplace_post_status(
         if row is None:
             raise HTTPException(status_code=404, detail="Listing not found")
         if (
-            user["role"] not in COMMITTEE_ROLES
+            user["role"] not in OPERATIONS_ROLES
             and row["houseno"].upper() != user["houseno"].upper()
         ):
             raise HTTPException(
                 status_code=403,
-                detail="Only the listing owner or committee can update this post.",
+                detail="Only the listing owner or operations committee can update this post.",
             )
         conn.execute(
             "UPDATE marketplace_posts SET status = ? WHERE id = ?",
@@ -4081,12 +4202,12 @@ def delete_marketplace_post(
         if row is None:
             raise HTTPException(status_code=404, detail="Listing not found")
         if (
-            user["role"] not in COMMITTEE_ROLES
+            user["role"] not in OPERATIONS_ROLES
             and row["houseno"].upper() != user["houseno"].upper()
         ):
             raise HTTPException(
                 status_code=403,
-                detail="Only the listing owner or committee can delete this post.",
+                detail="Only the listing owner or operations committee can delete this post.",
             )
         conn.execute("DELETE FROM marketplace_posts WHERE id = ?", (post_id,))
         conn.commit()

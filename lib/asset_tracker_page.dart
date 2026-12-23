@@ -28,15 +28,45 @@ const List<String> _kAssetCategories = [
   'Other',
 ];
 
-class AssetTrackerPage extends StatefulWidget {
+class AssetTrackerPage extends StatelessWidget {
   final MemberCredential member;
   const AssetTrackerPage({super.key, required this.member});
 
   @override
-  State<AssetTrackerPage> createState() => _AssetTrackerPageState();
+  Widget build(BuildContext context) {
+    final g = context.griha;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Assets & AMC Tracker'),
+        flexibleSpace: Container(decoration: g.headerDecoration),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        actions: const [ThemeToggleButton()],
+      ),
+      body: AssetTrackerView(
+        member: member,
+        showEmbeddedAddButton: false,
+      ),
+    );
+  }
 }
 
-class _AssetTrackerPageState extends State<AssetTrackerPage> {
+class AssetTrackerView extends StatefulWidget {
+  final MemberCredential member;
+  final bool showEmbeddedAddButton;
+  const AssetTrackerView({
+    super.key,
+    required this.member,
+    this.showEmbeddedAddButton = true,
+  });
+
+  @override
+  State<AssetTrackerView> createState() => _AssetTrackerViewState();
+}
+
+class _AssetTrackerViewState extends State<AssetTrackerView> {
   final _searchCtrl = TextEditingController();
   List<SocietyAsset> _assets = [];
   bool _loading = true;
@@ -611,16 +641,9 @@ class _AssetTrackerPageState extends State<AssetTrackerPage> {
         _assets.fold<double>(0, (sum, a) => sum + a.annualCost);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Assets & AMC Tracker'),
-        flexibleSpace: Container(decoration: g.headerDecoration),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        actions: const [ThemeToggleButton()],
-      ),
-      floatingActionButton: widget.member.isCommittee
+      backgroundColor: g.background,
+      floatingActionButton: widget.member.canManageAssets &&
+              !widget.showEmbeddedAddButton
           ? FloatingActionButton.extended(
               onPressed: () => _openAssetForm(),
               icon: const Icon(Icons.add_rounded),
@@ -633,6 +656,25 @@ class _AssetTrackerPageState extends State<AssetTrackerPage> {
             controller: _searchCtrl,
             hintText: 'Search lift, generator, CCTV, vendor...',
             onChanged: (_) => setState(() {}),
+            trailingAction:
+                widget.showEmbeddedAddButton && widget.member.canManageAssets
+                    ? Tooltip(
+                        message: 'Add Asset / AMC',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => _openAssetForm(),
+                          child: Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: g.primary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Icon(Icons.add_rounded,
+                                color: g.primary, size: 20),
+                          ),
+                        ),
+                      )
+                    : null,
           ),
           if (!_loading && _error == null)
             Padding(
@@ -873,7 +915,7 @@ class _AssetTrackerPageState extends State<AssetTrackerPage> {
                                                         size: 15),
                                                     label: Text(a.vendorPhone),
                                                   ),
-                                                if (widget.member.isCommittee) ...[
+                                                if (widget.member.canManageAssets) ...[
                                                   OutlinedButton.icon(
                                                     style: OutlinedButton
                                                         .styleFrom(

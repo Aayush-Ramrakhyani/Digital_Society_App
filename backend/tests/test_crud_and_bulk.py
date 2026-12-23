@@ -25,16 +25,29 @@ def ctx(tmp_path, monkeypatch):
 
 def test_maintenance_chronological_sorting_and_duplicate_prevention(ctx):
     client, headers = ctx
+    treas_token = client.post(
+        "/login",
+        json={"houseno": "T001", "password": "treasurer123"},
+    ).json()["access_token"]
+    treas_h = {"Authorization": f"Bearer {treas_token}"}
+
     client.post(
         "/members",
         headers=headers,
         json={"houseno": "A101", "familyname": "Sharma", "password": "pass123"},
     )
 
+    # Secretary cannot create maintenance bills directly (Treasurer / Chairman only)
+    assert client.post(
+        "/maintenance",
+        headers=headers,
+        json={"houseno": "A101", "month": "January", "year": "2026", "amount": 1500},
+    ).status_code == 403
+
     for m, y in [("January", "2026"), ("December", "2026"), ("September", "2026"), ("May", "2026"), ("December", "2025")]:
         res = client.post(
             "/maintenance",
-            headers=headers,
+            headers=treas_h,
             json={"houseno": "A101", "month": m, "year": y, "amount": 1500},
         )
         assert res.status_code == 200
@@ -42,14 +55,14 @@ def test_maintenance_chronological_sorting_and_duplicate_prevention(ctx):
     # Duplicate bill for same house + month + year is rejected
     dup = client.post(
         "/maintenance",
-        headers=headers,
+        headers=treas_h,
         json={"houseno": "A101", "month": "September", "year": "2026", "amount": 1500},
     )
     assert dup.status_code == 400
     assert "already exists" in dup.json()["detail"].lower()
 
     # Chronological descending order: Dec 2026 -> Sep 2026 -> May 2026 -> Jan 2026 -> Dec 2025
-    records = client.get("/maintenance/A101", headers=headers).json()
+    records = client.get("/maintenance/A101", headers=treas_h).json()
     periods = [(r["month"], r["year"]) for r in records]
     assert periods == [
         ("December", "2026"),
@@ -62,6 +75,12 @@ def test_maintenance_chronological_sorting_and_duplicate_prevention(ctx):
 
 def test_bulk_maintenance_endpoint_creates_and_skips_atomically(ctx):
     client, headers = ctx
+    treas_token = client.post(
+        "/login",
+        json={"houseno": "T001", "password": "treasurer123"},
+    ).json()["access_token"]
+    treas_h = {"Authorization": f"Bearer {treas_token}"}
+
     for hn, name in [("A101", "Sharma"), ("A102", "Verma"), ("B201", "Patel")]:
         client.post(
             "/members",
@@ -72,13 +91,13 @@ def test_bulk_maintenance_endpoint_creates_and_skips_atomically(ctx):
     # Pre-bill A102 for December 2026
     client.post(
         "/maintenance",
-        headers=headers,
+        headers=treas_h,
         json={"houseno": "A102", "month": "December", "year": "2026", "amount": 1500},
     )
 
     bulk_res = client.post(
         "/maintenance/bulk",
-        headers=headers,
+        headers=treas_h,
         json={"month": "December", "year": "2026", "amount": 1800},
     )
     assert bulk_res.status_code == 200
@@ -89,12 +108,12 @@ def test_bulk_maintenance_endpoint_creates_and_skips_atomically(ctx):
         "year": "2026",
     }
 
-    # Verify deletion of a maintenance bill works
-    all_bills = client.get("/maintenance", headers=headers).json()
+    # Verify deletion of a maintenance bill works for Treasurer
+    all_bills = client.get("/maintenance", headers=treas_h).json()
     assert len(all_bills) == 3
     bill_id = all_bills[0]["id"]
-    assert client.delete(f"/maintenance/{bill_id}", headers=headers).status_code == 200
-    assert len(client.get("/maintenance", headers=headers).json()) == 2
+    assert client.delete(f"/maintenance/{bill_id}", headers=treas_h).status_code == 200
+    assert len(client.get("/maintenance", headers=treas_h).json()) == 2
 
 
 def test_complaint_reopening_clears_finish_date(ctx):

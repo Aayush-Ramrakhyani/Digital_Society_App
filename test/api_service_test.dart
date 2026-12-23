@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:digital_society/api_service.dart';
+import 'package:digital_society/models.dart';
 
 void main() {
   setUp(() async {
@@ -924,5 +925,53 @@ void main() {
     expect(closed.status, 'Closed');
 
     await ApiService.deleteMarketplacePost(3);
+  });
+
+  test('committee role capability flags separate Chairman, Secretary, Treasurer, Joint Sec and Facility duties',
+      () {
+    const chair = MemberCredential(
+        houseno: 'C001', familyname: 'Chairman', role: 'chairman');
+    const sec = MemberCredential(
+        houseno: 'S001', familyname: 'Secretary', role: 'secretary');
+    const treas = MemberCredential(
+        houseno: 'T001', familyname: 'Treasurer', role: 'treasurer');
+    const jsec = MemberCredential(
+        houseno: 'J001', familyname: 'Joint Secretary', role: 'joint_secretary');
+    const fac = MemberCredential(
+        houseno: 'F001', familyname: 'Facility Head', role: 'facility');
+
+    expect(chair.isCommittee, isTrue);
+    expect(chair.canManageRoles, isTrue);
+    expect(chair.canManageExecutiveAdmin, isTrue);
+    expect(chair.canManageFinance, isTrue);
+    expect(chair.canManageMembers, isTrue);
+
+    expect(sec.canManageMembers, isTrue);
+    expect(sec.canManageNotices, isTrue);
+    expect(sec.canManageAllDocuments, isTrue);
+    expect(sec.canManageFinance, isFalse);
+    expect(sec.canManageRoles, isFalse);
+
+    expect(treas.canManageFinance, isTrue);
+    expect(treas.canManageAssets, isTrue);
+    expect(treas.canManageAuditDocuments, isTrue);
+    expect(treas.canManageAllDocuments, isFalse);
+    expect(treas.canManageMembers, isFalse);
+    expect(treas.canManageNotices, isFalse);
+    expect(treas.canManageComplaints, isFalse);
+
+    expect(jsec.isCommittee, isTrue);
+    expect(jsec.canManageNotices, isTrue);
+    expect(jsec.canManageAllDocuments, isTrue);
+    expect(jsec.canManageComplaints, isTrue);
+    expect(jsec.canManageMembers, isFalse);
+    expect(jsec.canManageAssets, isFalse);
+
+    expect(fac.isCommittee, isTrue);
+    expect(fac.canManageAssets, isTrue);
+    expect(fac.canManageContacts, isTrue);
+    expect(fac.canManageComplaints, isTrue);
+    expect(fac.canManageNotices, isFalse);
+    expect(fac.canManageFinance, isFalse);
   });
 }

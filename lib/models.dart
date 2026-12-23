@@ -39,10 +39,92 @@ class MemberCredential {
         'society_id': societyId,
       };
 
-  bool get isCommittee =>
-      role == 'chairman' || role == 'secretary' || role == 'treasurer';
-
+  bool get isChairman => role == 'chairman';
+  bool get isSecretary => role == 'secretary';
+  bool get isTreasurer => role == 'treasurer';
+  bool get isJointSecretary => role == 'joint_secretary';
+  bool get isFacility => role == 'facility';
   bool get isGuard => role == 'guard';
+
+  bool get isCommittee =>
+      isChairman ||
+      isSecretary ||
+      isTreasurer ||
+      isJointSecretary ||
+      isFacility;
+
+  bool get canManageMembers => isChairman || isSecretary;
+  bool get canManageRoles => isChairman;
+  bool get canManageExecutiveAdmin => isChairman;
+  bool get canManageFinance => isChairman || isTreasurer;
+  bool get canManageNotices => isChairman || isSecretary || isJointSecretary;
+  bool get canManagePollsAmenities =>
+      isChairman || isSecretary || isJointSecretary;
+  bool get canManageAllDocuments =>
+      isChairman || isSecretary || isJointSecretary;
+  bool get canManageAuditDocuments => canManageAllDocuments || isTreasurer;
+  bool get canManageComplaints =>
+      isChairman || isSecretary || isJointSecretary || isFacility;
+  bool get canManageAssets =>
+      isChairman || isSecretary || isTreasurer || isFacility;
+  bool get canManageContacts => isChairman || isSecretary || isFacility;
+  bool get canModerateMarketplace =>
+      isChairman || isSecretary || isJointSecretary || isFacility;
+
+  String get roleDisplayTitle {
+    switch (role) {
+      case 'chairman':
+        return 'Chairman';
+      case 'secretary':
+        return 'Secretary';
+      case 'treasurer':
+        return 'Treasurer';
+      case 'joint_secretary':
+        return 'Joint Secretary';
+      case 'facility':
+        return 'Facility Head';
+      case 'guard':
+        return 'Gate Guard';
+      default:
+        return 'Resident';
+    }
+  }
+
+  String get roleShortBadge {
+    switch (role) {
+      case 'chairman':
+        return 'CHAIRMAN';
+      case 'secretary':
+        return 'SECRETARY';
+      case 'treasurer':
+        return 'TREASURER';
+      case 'joint_secretary':
+        return 'JOINT SEC';
+      case 'facility':
+        return 'FACILITY';
+      case 'guard':
+        return 'GUARD';
+      default:
+        return houseno.toUpperCase();
+    }
+  }
+
+  String get roleResponsibilitySummary {
+    switch (role) {
+      case 'chairman':
+        return 'Full society oversight, role appointments & executive approvals';
+      case 'secretary':
+        return 'Members, Notices, Complaints SLA, Document Vault & Governance';
+      case 'treasurer':
+        return 'Dues Ledger, Late Penalties, Expenses, Payment Rules & Audit Docs';
+      case 'joint_secretary':
+        return 'Community Hub, Bylaws/Vault, Notices & Resident Grievances';
+      case 'facility':
+        return 'Complaints SLA, Assets & AMC Tracker, Daily Help, Gate & SOS';
+      default:
+        return 'Society Management';
+    }
+  }
 }
 
 class FamilyMember {

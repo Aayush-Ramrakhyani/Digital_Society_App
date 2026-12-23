@@ -10,11 +10,13 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'api_service.dart';
+import 'models.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
 
 class AddMemberPage extends StatefulWidget {
-  const AddMemberPage({super.key});
+  final MemberCredential? currentUser;
+  const AddMemberPage({super.key, this.currentUser});
 
   @override
   State<AddMemberPage> createState() => _AddMemberPageState();
@@ -24,6 +26,7 @@ class _AddMemberPageState extends State<AddMemberPage> {
   final _houseCtrl = TextEditingController();
   final _familyCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+  String _role = 'member';
   bool _saving = false;
   int _step = 0;
   String _houseno = '';
@@ -57,6 +60,7 @@ class _AddMemberPageState extends State<AddMemberPage> {
         'familyname': family,
         'totalmembers': 0,
         'password': pass,
+        'role': _role,
       });
       setState(() {
         _houseno = houseno;
@@ -181,6 +185,48 @@ class _AddMemberPageState extends State<AddMemberPage> {
               prefixIcon: Icon(Icons.lock_rounded, color: g.primary),
             ),
           ),
+          if (widget.currentUser != null &&
+              (widget.currentUser!.canManageRoles ||
+                  widget.currentUser!.isSecretary)) ...[
+            const SizedBox(height: 16),
+            InputDecorator(
+              decoration: InputDecoration(
+                labelText: 'Account Role',
+                prefixIcon:
+                    Icon(Icons.badge_outlined, color: g.primary),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _role,
+                  isExpanded: true,
+                  items: (widget.currentUser!.canManageRoles
+                          ? const [
+                              ('member', 'Resident Household'),
+                              ('guard', 'Gate Guard'),
+                              ('facility', 'Facility Head'),
+                              ('joint_secretary', 'Joint Secretary'),
+                              ('treasurer', 'Treasurer'),
+                              ('secretary', 'Secretary'),
+                              ('chairman', 'Chairman'),
+                            ]
+                          : const [
+                              ('member', 'Resident Household'),
+                              ('guard', 'Gate Guard'),
+                            ])
+                      .map(
+                        (r) => DropdownMenuItem(
+                          value: r.$1,
+                          child: Text(r.$2),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _role = v);
+                  },
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 30),
           SizedBox(
             width: double.infinity,

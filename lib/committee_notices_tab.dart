@@ -126,10 +126,34 @@ class CommitteeNoticesTabState extends State<CommitteeNoticesTab> {
   @override
   Widget build(BuildContext context) {
     final g = context.griha;
+    final canManage = widget.member.canManageNotices;
     return Scaffold(
       backgroundColor: g.background,
       body: Column(
         children: [
+          if (!canManage)
+            Container(
+              width: double.infinity,
+              color: g.warningBg,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.visibility_outlined,
+                      size: 16, color: g.warningFg),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'View Only · Notices are managed by Secretary & Joint Secretary',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: g.warningFg,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           GrihaSearchHeader(
             controller: _searchCtrl,
             hintText: 'Search notices...',
@@ -193,24 +217,28 @@ class CommitteeNoticesTabState extends State<CommitteeNoticesTab> {
                                                   ),
                                                 ),
                                               ),
-                                              IconButton(
-                                                icon: Icon(
-                                                  Icons.edit_outlined,
-                                                  color: g.primary,
-                                                  size: 20,
+                                              if (canManage) ...[
+                                                IconButton(
+                                                  icon: Icon(
+                                                    Icons.edit_outlined,
+                                                    color: g.primary,
+                                                    size: 20,
+                                                  ),
+                                                  onPressed: () =>
+                                                      _editNotice(n),
+                                                  tooltip: 'Edit',
                                                 ),
-                                                onPressed: () => _editNotice(n),
-                                                tooltip: 'Edit',
-                                              ),
-                                              IconButton(
-                                                icon: Icon(
-                                                  Icons.delete_outline_rounded,
-                                                  color: g.danger,
-                                                  size: 20,
+                                                IconButton(
+                                                  icon: Icon(
+                                                    Icons
+                                                        .delete_outline_rounded,
+                                                    color: g.danger,
+                                                    size: 20,
+                                                  ),
+                                                  onPressed: () => _delete(n),
+                                                  tooltip: 'Delete',
                                                 ),
-                                                onPressed: () => _delete(n),
-                                                tooltip: 'Delete',
-                                              ),
+                                              ],
                                             ],
                                           ),
                                           const SizedBox(height: 8),
@@ -272,19 +300,21 @@ class CommitteeNoticesTabState extends State<CommitteeNoticesTab> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () async {
-          final added = await Navigator.of(context).push<bool>(
-            MaterialPageRoute(
-              builder: (_) =>
-                  AddNoticePage(issuedBy: widget.member.familyname),
-            ),
-          );
-          if (added == true) load();
-        },
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New Notice'),
-      ),
+      floatingActionButton: canManage
+          ? FloatingActionButton.extended(
+              onPressed: () async {
+                final added = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        AddNoticePage(issuedBy: widget.member.familyname),
+                  ),
+                );
+                if (added == true) load();
+              },
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New Notice'),
+            )
+          : null,
     );
   }
 }
