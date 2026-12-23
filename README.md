@@ -1,8 +1,8 @@
 # Griha — Housing Society Management Platform
 
-> Simplifying society management for committees, residents, and gate security — from a single app.
+> One app for everything a housing society runs on — for committees, residents, and gate security.
 
-**Griha** is a full-stack housing-society platform. A Flutter app talks to a Python **FastAPI** backend secured with JWT authentication and role-based access control. It runs day-to-day society operations end to end: residents and their families, notices, complaints (with photo proof), maintenance billing and UPI collection, society finances, gate/visitor management, vehicles, amenity bookings, community polls, and more.
+**Griha** is a full-stack society-management platform. A Flutter app (Android, iOS, Web, desktop) talks to a Python **FastAPI** backend secured with JWT authentication and role-based access control. It handles the complete life of a society: residents and their families, notices, complaints, maintenance billing and UPI collection, society finances, gate and visitor management, domestic staff, emergency SOS, documents, shared assets, a resident marketplace, polls, and amenity bookings.
 
 Originally built for **TOPS Technologies** as part of an internship contract (May 2024), and since expanded into a multi-module, multi-society platform.
 
@@ -24,47 +24,72 @@ Deployment involved visiting societies in person, demonstrating the app to commi
 
 ## Roles
 
-Griha ships four roles, each with a purpose-built experience and server-enforced permissions:
+Four roles, each with a purpose-built experience and server-enforced permissions:
 
-| Role | Access |
-|------|--------|
-| **Committee** — Chairman · Secretary · Treasurer | Full admin panel: members, complaints, notices, maintenance, finances, gate, polls, amenities, settings, backups |
-| **Member** (resident) | Household-focused view: notices, file/track complaints, dues & UPI payment, family profile, community hub |
-| **Guard** (gate security) | Gate directory, visitor check-in/out, guest-pass verification |
+| Role | Home tabs |
+|------|-----------|
+| **Committee** — Chairman · Secretary · Treasurer | Dashboard · Members · Complaints · Notices · Fees (plus finances, settings, gate, staff, assets, documents, polls & backups) |
+| **Member** (resident) | Notices · Complaints · Dues · Gate · Profile (plus Community Hub & SOS) |
+| **Guard** (gate security) | Gate Desk · Daily Help · Vehicles · Contacts |
 
-Access is enforced on the backend — residents can only touch their own household's data; committee-only and guard-only endpoints are protected by role dependencies.
+Permissions are enforced on the backend: residents can only touch their own household's data; committee-only and guard-or-committee endpoints are protected by role dependencies.
 
 ---
 
 ## Features
 
-### Member
-| Area | What it does |
-|------|--------------|
-| **Notices** | Read society announcements (cached for offline viewing) |
-| **Complaints** | File a complaint, attach a photo, track status, read committee action & feedback |
-| **Dues** | View maintenance bills; submit UPI payment with transaction ID for committee verification |
-| **Profile** | House number, family name, and family member details |
-| **Community Hub** | Vote in society polls, book amenities, view emergency contacts, register vehicles & guest passes |
+### Residents & Directory
+- Manage households and family members (name, contact, age, gender); `totalmembers` is kept in sync automatically.
+- Profile view of house number, family name, and members.
 
-### Committee
-| Area | What it does |
-|------|--------------|
-| **Dashboard** | Live stats — total members, pending complaints, pending fees, notices |
-| **Members** | Manage households and their family details (add / edit / delete) |
-| **Complaints** | Update status (Pending → In Progress → Resolved), record action taken & feedback |
-| **Notices** | Post, edit, and remove society-wide announcements |
-| **Maintenance** | Bill individual houses or bulk-bill the whole society; verify UPI payments; export the ledger to CSV |
-| **Finances** | Billed vs. collected vs. pending, expenses by category, and net balance |
-| **Settings** | Society name, UPI ID, bank details, default monthly fee |
-| **Gate & Registry** | Visitor logs, guest passes, vehicle/parking registry, emergency & vendor contacts |
-| **Community** | Create and close polls, manage amenities & bookings |
-| **Ops** | One-click encrypted SQLite backup; multi-society management |
+### Notices
+- Committee posts, edits, and removes society-wide announcements.
+- Cached on-device so residents can still read them when offline.
 
-### Guard
-| Area | What it does |
-|------|--------------|
-| **Gate Directory** | Look up units, log walk-in visitors, verify guest-pass codes, check visitors out |
+### Complaints
+- File a complaint, **attach a photo** as proof, and track status (Pending → In Progress → Resolved).
+- Committee records the action taken and feedback.
+- **Escalation** — residents can escalate an unresolved complaint with a note.
+- **Satisfaction rating** — once resolved, the raising household can rate and review the resolution.
+
+### Maintenance & Payments
+- Bill a single house or **bulk-bill** the whole society for a month.
+- Residents **submit UPI payment** proof (transaction ID) → status `Verifying` → committee confirms → `Paid`.
+- **Late-fee penalties** — configurable due day, grace period, and flat or percentage late fee; apply automatically or on demand, with per-bill **penalty waiver**.
+- Duplicate billing blocked by a unique (house, month, year) index.
+- **Export the ledger to CSV**.
+
+### Finances
+- Expense tracking by category, plus a finance summary: billed vs. collected vs. pending, total expenses, and net balance.
+- Society settings: name, UPI ID, bank details, default monthly fee, and penalty rules.
+
+### Gate, Visitors & Vehicles
+- Unit directory for the gate desk.
+- Log walk-in visitors, or residents can **pre-invite guests with a one-time pass code** that the guard verifies on arrival; visitor check-out.
+- Vehicle & parking registry with unique number-plate enforcement.
+- Emergency & vendor contact directory (cached offline).
+
+### Domestic Staff / Daily Help
+- Staff profiles (maid, cook, driver, etc.) with auto-generated badge codes.
+- Assign staff to specific households; guard/committee **check-in / check-out** with a full attendance log.
+- Residents **rate and review** the staff who serve their unit.
+
+### Emergency SOS
+- Any resident can trigger an in-app **panic/SOS alert** (categorised, with a note).
+- Alert broadcasts to guard and committee, who **acknowledge** and **resolve** it; lifecycle timestamps are tracked.
+
+### Community Hub
+- **Polls & AGM voting** — committee creates/closes polls; one vote per household with live result bars.
+- **Amenity bookings** — reserve shared spaces (clubhouse, lawn) with server-side date/slot conflict checks.
+- **Document Vault** — committee uploads society bylaws and documents (PDF/image/doc, up to 10 MB) for residents to download.
+- **Marketplace** — resident classifieds: For Sale, Giveaway, Lost & Found, Carpool, and Services, with Open/Claimed/Closed status.
+- **Asset & AMC tracker** — shared assets (lifts, pumps, gensets) with vendor info, AMC expiry status (Active / Expiring Soon / Expired), service logs, and annual cost.
+
+### Platform
+- Live committee dashboard stats.
+- **Multi-society tenancy** — one backend serves many societies, partitioned by `society_id`.
+- One-click SQLite backup.
+- Light/dark theme (persisted), 3D UI animations, shimmer loading states, and graceful offline/error states.
 
 ---
 
@@ -72,8 +97,8 @@ Access is enforced on the backend — residents can only touch their own househo
 
 | Layer | Technology |
 |-------|------------|
-| Mobile / Web App | Flutter · Dart · Material 3 · Google Fonts |
-| State / Networking | `http`, `shared_preferences` (session + offline cache), `url_launcher`, `intl` |
+| App | Flutter · Dart · Material 3 · Google Fonts |
+| Networking / State | `http`, `shared_preferences` (session + offline cache), `url_launcher`, `intl` |
 | Backend | Python · FastAPI · Uvicorn |
 | Auth | JWT (HS256, PyJWT) · bcrypt password hashing |
 | Database | SQLite (with Alembic migrations) |
@@ -83,14 +108,14 @@ Access is enforced on the backend — residents can only touch their own househo
 
 ## Security & Architecture Highlights
 
-- **JWT authentication** with bcrypt-hashed passwords; legacy plaintext passwords are auto-upgraded to hashes on login.
+- **JWT authentication** with bcrypt-hashed passwords; any legacy plaintext passwords are transparently re-hashed on login.
 - **Role-based access control** — committee / guard / member dependencies guard every sensitive endpoint; residents are scoped to their own household.
 - **Forced password change** — seeded accounts carry a `must_change_password` flag on first login.
-- **Multi-society tenancy** — records are partitioned by `society_id`, so one backend can serve multiple societies.
-- **Offline resilience** — the app persists the session and caches notices/contacts so residents aren't locked out when the server is unreachable.
-- **Maintenance workflow** — resident submits UPI proof → status `Verifying` → committee confirms → `Paid`; duplicate billing is blocked by a unique (house, month, year) index.
-- **Configurable** via environment variables and a `.env` file (JWT secret, CORS origins, token lifetime, default seed passwords).
-- **Automatic schema migrations** in `init_db()` keep older databases compatible, alongside Alembic.
+- **Multi-society tenancy** — records are partitioned by `society_id` across every module.
+- **Offline resilience** — the app persists the session and caches notices/contacts so users aren't locked out when the server is unreachable; expired sessions redirect to login automatically.
+- **File handling** — complaint photos (≤5 MB) and vault documents (≤10 MB) are validated by type and size and served from the backend.
+- **Configurable** via environment variables / a `.env` file (JWT secret, CORS origins, token lifetime, default seed passwords).
+- **Schema migrations** — Alembic plus defensive auto-migration in `init_db()` keep older databases compatible.
 
 ---
 
