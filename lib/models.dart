@@ -719,3 +719,61 @@ class SocietyDocument {
         createdAt: j['created_at'] ?? '',
       );
 }
+
+class SocietyAsset {
+  final int id;
+  final String name;
+  final String category;
+  final String location;
+  final String vendorName;
+  final String vendorPhone;
+  final String amcStart;
+  final String amcEnd;
+  final double annualCost;
+  final String lastServiceOn;
+  final String nextServiceOn;
+  final String notes;
+  final int? daysToExpiry;
+  final String amcStatus;
+  final bool serviceDue;
+
+  const SocietyAsset({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.location,
+    required this.vendorName,
+    required this.vendorPhone,
+    required this.amcStart,
+    required this.amcEnd,
+    required this.annualCost,
+    required this.lastServiceOn,
+    required this.nextServiceOn,
+    required this.notes,
+    this.daysToExpiry,
+    required this.amcStatus,
+    required this.serviceDue,
+  });
+
+  bool get isExpired => amcStatus == 'Expired';
+  bool get isExpiringSoon => amcStatus == 'Expiring Soon';
+  bool get needsAttention => isExpired || isExpiringSoon || serviceDue;
+
+  factory SocietyAsset.fromJson(Map<String, dynamic> j) => SocietyAsset(
+        id: j['id'] as int? ?? 0,
+        name: j['name'] ?? '',
+        category: j['category'] ?? 'Lift',
+        location: j['location'] ?? '',
+        vendorName: j['vendor_name'] ?? '',
+        vendorPhone: j['vendor_phone'] ?? '',
+        amcStart: j['amc_start'] ?? '',
+        amcEnd: j['amc_end'] ?? '',
+        annualCost: (j['annual_cost'] as num?)?.toDouble() ?? 0,
+        lastServiceOn: j['last_service_on'] ?? '',
+        nextServiceOn: j['next_service_on'] ?? '',
+        notes: j['notes'] ?? '',
+        daysToExpiry: (j['days_to_expiry'] as num?)?.toInt(),
+        amcStatus: j['amc_status'] ?? 'Active',
+        serviceDue: j['service_due'] == true,
+      );
+}

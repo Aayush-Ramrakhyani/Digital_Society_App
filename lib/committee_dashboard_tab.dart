@@ -9,6 +9,7 @@
 
 import 'package:flutter/material.dart';
 import 'api_service.dart';
+import 'asset_tracker_page.dart';
 import 'community_hub_tab.dart';
 import 'gate_directory_tab.dart';
 import 'models.dart';
@@ -39,6 +40,7 @@ class CommitteeDashboardTab extends StatefulWidget {
 class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
   DashboardStats? _stats;
   List<Notice> _recentNotices = [];
+  List<SocietyAsset> _attentionAssets = [];
   bool _loading = true;
   String? _error;
 
@@ -57,11 +59,14 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
       final results = await Future.wait([
         ApiService.getStats(),
         ApiService.getNotices(),
+        ApiService.getAssets(status: 'Attention')
+            .catchError((_) => <SocietyAsset>[]),
       ]);
       if (mounted) {
         setState(() {
           _stats = results[0] as DashboardStats;
           _recentNotices = (results[1] as List<Notice>).take(3).toList();
+          _attentionAssets = results[2] as List<SocietyAsset>;
           _loading = false;
         });
       }
@@ -239,13 +244,28 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                 const SizedBox(width: 8),
                 _QuickActionPill(
                   icon: Icons.how_to_vote_rounded,
-                  label: 'Polls & Booking',
+                  label: 'Polls & Docs',
                   color: g.primary,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => CommunityHubPage(member: widget.member),
                     ),
                   ),
+                ),
+                const SizedBox(width: 8),
+                _QuickActionPill(
+                  icon: Icons.build_circle_rounded,
+                  label: 'Assets & AMC',
+                  color: g.warningFg,
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            AssetTrackerPage(member: widget.member),
+                      ),
+                    );
+                    if (mounted) load();
+                  },
                 ),
                 const SizedBox(width: 8),
                 _QuickActionPill(
@@ -308,6 +328,64 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
               ),
             )
           else if (_stats != null) ...[
+            if (_attentionAssets.isNotEmpty) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: g.warningBg,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: g.warning.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.build_circle_rounded, color: g.warningFg),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${_attentionAssets.length} Asset AMC / Service Due',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                              color: g.warningFg,
+                            ),
+                          ),
+                          Text(
+                            _attentionAssets
+                                .take(2)
+                                .map((a) => '${a.name} (${a.amcStatus})')
+                                .join(' · '),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: g.textPrimary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                AssetTrackerPage(member: widget.member),
+                          ),
+                        );
+                        if (mounted) load();
+                      },
+                      child: const Text('Review'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             Text(
               'Society Overview',
               style: AppTheme.display(context, size: 17),

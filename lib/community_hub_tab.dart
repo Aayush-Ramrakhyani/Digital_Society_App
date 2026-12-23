@@ -10,6 +10,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'api_service.dart';
+import 'asset_tracker_page.dart';
 import 'document_vault_view.dart';
 import 'models.dart';
 import 'theme.dart';
@@ -30,7 +31,18 @@ class CommunityHubPage extends StatelessWidget {
           icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        actions: const [ThemeToggleButton()],
+        actions: [
+          IconButton(
+            tooltip: 'Assets & AMC Compliance',
+            icon: const Icon(Icons.build_circle_outlined, color: Colors.white),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => AssetTrackerPage(member: member),
+              ),
+            ),
+          ),
+          const ThemeToggleButton(),
+        ],
       ),
       body: CommunityHubBody(member: member),
     );

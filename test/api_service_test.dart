@@ -628,4 +628,104 @@ void main() {
 
     await ApiService.deleteDocument(4);
   });
+
+  test('assets and AMC lifecycle, service logging and deletion work', () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/assets' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 7,
+                'name': 'Tower A Lift',
+                'category': 'Lift',
+                'location': 'Wing A',
+                'vendor_name': 'Kone',
+                'vendor_phone': '9988776655',
+                'amc_start': '2026-01-01',
+                'amc_end': '2026-12-31',
+                'annual_cost': 45000,
+                'last_service_on': '2026-09-01',
+                'next_service_on': '2026-12-31',
+                'notes': 'Quarterly check',
+                'days_to_expiry': 8,
+                'amc_status': 'Expiring Soon',
+                'service_due': false,
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/assets/7/service' && req.method == 'POST') {
+          return http.Response(
+            jsonEncode({
+              'id': 7,
+              'name': 'Tower A Lift',
+              'category': 'Lift',
+              'location': 'Wing A',
+              'vendor_name': 'Kone',
+              'vendor_phone': '9988776655',
+              'amc_start': '2026-01-01',
+              'amc_end': '2026-12-31',
+              'annual_cost': 45000,
+              'last_service_on': '2026-12-23',
+              'next_service_on': '2027-03-23',
+              'notes': 'Inspected cables',
+              'days_to_expiry': 8,
+              'amc_status': 'Expiring Soon',
+              'service_due': false,
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/assets/7' && req.method == 'PUT') {
+          return http.Response(
+            jsonEncode({
+              'id': 7,
+              'name': 'Tower A Lift',
+              'category': 'Lift',
+              'location': 'Wing A',
+              'vendor_name': 'Kone',
+              'vendor_phone': '9988776655',
+              'amc_start': '2027-01-01',
+              'amc_end': '2027-12-31',
+              'annual_cost': 48000,
+              'last_service_on': '2026-12-23',
+              'next_service_on': '2027-03-23',
+              'notes': 'Renewed 1yr',
+              'days_to_expiry': 373,
+              'amc_status': 'Active',
+              'service_due': false,
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/assets/7' && req.method == 'DELETE') {
+          return http.Response(jsonEncode({'response': 'deleted'}), 200);
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final list = await ApiService.getAssets();
+    expect(list.single.isExpiringSoon, isTrue);
+    expect(list.single.needsAttention, isTrue);
+
+    final serviced = await ApiService.logAssetService(
+      7,
+      serviceDate: '2026-12-23',
+      nextServiceOn: '2027-03-23',
+      notes: 'Inspected cables',
+    );
+    expect(serviced.lastServiceOn, '2026-12-23');
+
+    final renewed = await ApiService.updateAsset(7, {
+      'amc_end': '2027-12-31',
+      'annual_cost': 48000,
+    });
+    expect(renewed.amcStatus, 'Active');
+    expect(renewed.needsAttention, isFalse);
+
+    await ApiService.deleteAsset(7);
+  });
 }

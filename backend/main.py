@@ -360,6 +360,23 @@ def init_db() -> None:
                 uploaded_by TEXT NOT NULL,
                 created_at  TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS society_assets (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id      TEXT NOT NULL DEFAULT 'DEFAULT',
+                name            TEXT NOT NULL,
+                category        TEXT NOT NULL DEFAULT 'Lift',
+                location        TEXT DEFAULT '',
+                vendor_name     TEXT NOT NULL,
+                vendor_phone    TEXT DEFAULT '',
+                amc_start       TEXT DEFAULT '',
+                amc_end         TEXT NOT NULL,
+                annual_cost     REAL DEFAULT 0,
+                last_service_on TEXT DEFAULT '',
+                next_service_on TEXT DEFAULT '',
+                notes           TEXT DEFAULT '',
+                created_at      TEXT NOT NULL
+            );
         """)
 
         conn.execute(
@@ -3153,4 +3170,298 @@ def delete_society_document(
         path = os.path.join(UPLOAD_DIR, fname)
         if os.path.isfile(path):
             os.remove(path)
+    return {"response": "deleted"}
+
+
+# ── Asset & AMC Renewal Tracker ───────────────────────────────────────────────
+
+
+class AssetCreate(BaseModel):
+    name: str = Field(min_length=2)
+    category: str = "Lift"
+    location: str = ""
+    vendor_name: str = Field(min_length=2)
+    vendor_phone: str = ""
+    amc_start: str = ""
+    amc_end: str
+    annual_cost: float = Field(default=0, ge=0)
+    last_service_on: str = ""
+    next_service_on: str = ""
+    notes: str = ""
+
+
+class AssetUpdate(BaseModel):
+    name: Optional[str] = None
+    category: Optional[str] = None
+    location: Optional[str] = None
+    vendor_name: Optional[str] = None
+    vendor_phone: Optional[str] = None
+    amc_start: Optional[str] = None
+    amc_end: Optional[str] = None
+    annual_cost: Optional[float] = Field(default=None, ge=0)
+    last_service_on: Optional[str] = None
+    next_service_on: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class AssetServiceLogRequest(BaseModel):
+    service_date: Optional[str] = None
+    next_service_on: Optional[str] = None
+    notes: str = ""
+
+
+def _parse_iso_date(value: str):
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return None
+    try:
+        return datetime.strptime(cleaned, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid date '{cleaned}'. Expected YYYY-MM-DD.",
+        ) from exc
+
+
+def _serialize_asset_row(row: sqlite3.Row) -> dict:
+    today = datetime.now().date()
+    days_to_expiry: Optional[int] = None
+    amc_status = "Active"
+    try:
+        end_dt = datetime.strptime((row["amc_end"] or "").strip(), "%Y-%m-%d").date()
+        days_to_expiry = (end_dt - today).days
+        if days_to_expiry < 0:
+            amc_status = "Expired"
+        elif days_to_expiry <= 30:
+            amc_status = "Expiring Soon"
+        else:
+            amc_status = "Active"
+    except ValueError:
+        amc_status = "Active"
+
+    service_due = False
+    next_svc = (row["next_service_on"] or "").strip()
+    if next_svc:
+        try:
+            svc_dt = datetime.strptime(next_svc, "%Y-%m-%d").date()
+            service_due = svc_dt <= today
+        except ValueError:
+            service_due = False
+
+    return {
+        "id": row["id"],
+        "society_id": row["society_id"],
+        "name": row["name"],
+        "category": row["category"],
+        "location": row["location"] or "",
+        "vendor_name": row["vendor_name"],
+        "vendor_phone": row["vendor_phone"] or "",
+        "amc_start": row["amc_start"] or "",
+        "amc_end": row["amc_end"],
+        "annual_cost": float(row["annual_cost"] or 0),
+        "last_service_on": row["last_service_on"] or "",
+        "next_service_on": next_svc,
+        "notes": row["notes"] or "",
+        "created_at": row["created_at"],
+        "days_to_expiry": days_to_expiry,
+        "amc_status": amc_status,
+        "service_due": service_due,
+    }
+
+
+@app.get("/assets")
+def list_assets(
+    category: Optional[str] = None,
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        if category and category.strip():
+            rows = conn.execute(
+                """
+                SELECT * FROM society_assets
+                WHERE society_id = ? AND category = ?
+                ORDER BY amc_end ASC, name ASC
+                """,
+                (user["society_id"], category.strip()),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM society_assets
+                WHERE society_id = ?
+                ORDER BY amc_end ASC, name ASC
+                """,
+                (user["society_id"],),
+            ).fetchall()
+
+    serialized = [_serialize_asset_row(r) for r in rows]
+    if status_filter and status_filter.strip():
+        want = status_filter.strip()
+        if want == "Attention":
+            serialized = [
+                a
+                for a in serialized
+                if a["amc_status"] in ("Expired", "Expiring Soon") or a["service_due"]
+            ]
+        else:
+            serialized = [a for a in serialized if a["amc_status"] == want]
+    return serialized
+
+
+@app.post("/assets")
+def create_asset(
+    a: AssetCreate,
+    user: dict = Depends(require_committee),
+):
+    _parse_iso_date(a.amc_end)
+    if a.amc_start.strip():
+        _parse_iso_date(a.amc_start)
+    if a.last_service_on.strip():
+        _parse_iso_date(a.last_service_on)
+    if a.next_service_on.strip():
+        _parse_iso_date(a.next_service_on)
+
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO society_assets
+                (society_id, name, category, location, vendor_name, vendor_phone,
+                 amc_start, amc_end, annual_cost, last_service_on, next_service_on, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user["society_id"],
+                a.name.strip()[:100],
+                (a.category.strip() or "Lift")[:40],
+                a.location.strip()[:80],
+                a.vendor_name.strip()[:100],
+                a.vendor_phone.strip()[:30],
+                a.amc_start.strip(),
+                a.amc_end.strip(),
+                float(a.annual_cost),
+                a.last_service_on.strip(),
+                a.next_service_on.strip(),
+                a.notes.strip()[:300],
+                _today_iso(),
+            ),
+        )
+        asset_id = cur.lastrowid
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM society_assets WHERE id = ?", (asset_id,)
+        ).fetchone()
+    return _serialize_asset_row(row)
+
+
+@app.put("/assets/{asset_id}")
+def update_asset(
+    asset_id: int,
+    u: AssetUpdate,
+    user: dict = Depends(require_committee),
+):
+    fields = u.model_fields_set
+    updates = []
+    params = []
+
+    str_cols = {
+        "name": 100,
+        "category": 40,
+        "location": 80,
+        "vendor_name": 100,
+        "vendor_phone": 30,
+        "notes": 300,
+    }
+    for col, max_len in str_cols.items():
+        if col in fields and getattr(u, col) is not None:
+            val = getattr(u, col).strip()[:max_len]
+            if col in ("name", "vendor_name") and not val:
+                raise HTTPException(status_code=400, detail=f"{col} cannot be empty.")
+            updates.append(f"{col} = ?")
+            params.append(val)
+
+    for date_col in ("amc_start", "amc_end", "last_service_on", "next_service_on"):
+        if date_col in fields and getattr(u, date_col) is not None:
+            raw = getattr(u, date_col).strip()
+            if date_col == "amc_end" or raw:
+                _parse_iso_date(raw)
+            updates.append(f"{date_col} = ?")
+            params.append(raw)
+
+    if "annual_cost" in fields and u.annual_cost is not None:
+        updates.append("annual_cost = ?")
+        params.append(float(u.annual_cost))
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields provided to update")
+
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id FROM society_assets WHERE id = ? AND society_id = ?",
+            (asset_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        params.append(asset_id)
+        conn.execute(
+            f"UPDATE society_assets SET {', '.join(updates)} WHERE id = ?",
+            params,
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM society_assets WHERE id = ?", (asset_id,)
+        ).fetchone()
+    return _serialize_asset_row(updated)
+
+
+@app.post("/assets/{asset_id}/service")
+def log_asset_service(
+    asset_id: int,
+    req: AssetServiceLogRequest,
+    user: dict = Depends(require_committee),
+):
+    svc_date = (req.service_date or "").strip() or _today_iso()
+    _parse_iso_date(svc_date)
+    next_svc = (req.next_service_on or "").strip()
+    if next_svc:
+        _parse_iso_date(next_svc)
+
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM society_assets WHERE id = ? AND society_id = ?",
+            (asset_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        updated_notes = (req.notes or "").strip()[:300] or (row["notes"] or "")
+        conn.execute(
+            """
+            UPDATE society_assets
+            SET last_service_on = ?,
+                next_service_on = ?,
+                notes = ?
+            WHERE id = ?
+            """,
+            (svc_date, next_svc, updated_notes, asset_id),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM society_assets WHERE id = ?", (asset_id,)
+        ).fetchone()
+    return _serialize_asset_row(updated)
+
+
+@app.delete("/assets/{asset_id}")
+def delete_asset(
+    asset_id: int,
+    user: dict = Depends(require_committee),
+):
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM society_assets WHERE id = ? AND society_id = ?",
+            (asset_id, user["society_id"]),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Asset not found")
     return {"response": "deleted"}

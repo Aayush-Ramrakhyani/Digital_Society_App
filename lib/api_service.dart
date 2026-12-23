@@ -783,6 +783,51 @@ class ApiService {
   static Future<void> deleteDocument(int docId) =>
       _delete('/documents/$docId');
 
+  // ── Asset & AMC Renewal Tracker ────────────────────────────────────────────
+
+  static Future<List<SocietyAsset>> getAssets({
+    String? category,
+    String? status,
+  }) {
+    final params = <String>[];
+    if (category != null && category.isNotEmpty && category != 'All') {
+      params.add('category=${Uri.encodeQueryComponent(category)}');
+    }
+    if (status != null && status.isNotEmpty) {
+      params.add('status=${Uri.encodeQueryComponent(status)}');
+    }
+    final query = params.isEmpty ? '' : '?${params.join('&')}';
+    return _get(
+      '/assets$query',
+      (d) => (d as List).map((e) => SocietyAsset.fromJson(e)).toList(),
+    );
+  }
+
+  static Future<SocietyAsset> addAsset(Map<String, dynamic> data) =>
+      _post('/assets', data).then(SocietyAsset.fromJson);
+
+  static Future<SocietyAsset> updateAsset(
+    int assetId,
+    Map<String, dynamic> data,
+  ) =>
+      _put('/assets/$assetId', data).then(SocietyAsset.fromJson);
+
+  static Future<SocietyAsset> logAssetService(
+    int assetId, {
+    String? serviceDate,
+    String? nextServiceOn,
+    String notes = '',
+  }) =>
+      _post('/assets/$assetId/service', {
+        if (serviceDate != null && serviceDate.trim().isNotEmpty)
+          'service_date': serviceDate.trim(),
+        if (nextServiceOn != null && nextServiceOn.trim().isNotEmpty)
+          'next_service_on': nextServiceOn.trim(),
+        'notes': notes.trim(),
+      }).then(SocietyAsset.fromJson);
+
+  static Future<void> deleteAsset(int assetId) => _delete('/assets/$assetId');
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(
