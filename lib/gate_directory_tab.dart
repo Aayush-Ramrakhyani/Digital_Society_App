@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'api_service.dart';
 import 'models.dart';
+import 'staff_directory_view.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
 
@@ -45,7 +46,7 @@ class GateDirectoryTab extends StatefulWidget {
 }
 
 class _GateDirectoryTabState extends State<GateDirectoryTab> {
-  int _segment = 0; // 0 = Visitors, 1 = Vehicles, 2 = Emergency
+  int _segment = 0; // 0 = Visitors, 1 = Daily Help, 2 = Vehicles, 3 = SOS
 
   @override
   Widget build(BuildContext context) {
@@ -54,25 +55,31 @@ class _GateDirectoryTabState extends State<GateDirectoryTab> {
       children: [
         Container(
           color: g.surface,
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           child: SizedBox(
             width: double.infinity,
             child: SegmentedButton<int>(
+              showSelectedIcon: false,
               segments: const [
                 ButtonSegment(
                   value: 0,
-                  label: Text('Visitors', style: TextStyle(fontSize: 12)),
-                  icon: Icon(Icons.badge_rounded, size: 16),
+                  label: Text('Visitors', style: TextStyle(fontSize: 11.5)),
+                  icon: Icon(Icons.badge_rounded, size: 15),
                 ),
                 ButtonSegment(
                   value: 1,
-                  label: Text('Vehicles', style: TextStyle(fontSize: 12)),
-                  icon: Icon(Icons.directions_car_rounded, size: 16),
+                  label: Text('Help', style: TextStyle(fontSize: 11.5)),
+                  icon: Icon(Icons.cleaning_services_rounded, size: 15),
                 ),
                 ButtonSegment(
                   value: 2,
-                  label: Text('Emergency', style: TextStyle(fontSize: 12)),
-                  icon: Icon(Icons.sos_rounded, size: 16),
+                  label: Text('Vehicles', style: TextStyle(fontSize: 11.5)),
+                  icon: Icon(Icons.directions_car_rounded, size: 15),
+                ),
+                ButtonSegment(
+                  value: 3,
+                  label: Text('SOS', style: TextStyle(fontSize: 11.5)),
+                  icon: Icon(Icons.sos_rounded, size: 15),
                 ),
               ],
               selected: {_segment},
@@ -85,6 +92,7 @@ class _GateDirectoryTabState extends State<GateDirectoryTab> {
             index: _segment,
             children: [
               _VisitorPassesView(member: widget.member),
+              StaffDirectoryView(member: widget.member),
               VehicleRegistryView(member: widget.member),
               ContactsDirectoryView(isCommittee: widget.member.isCommittee),
             ],

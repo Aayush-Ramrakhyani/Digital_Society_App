@@ -650,6 +650,64 @@ class ApiService {
   static Future<Map<String, dynamic>> createBackup() =>
       _post('/admin/backup', {});
 
+  // ── Daily Domestic Help / Staff Attendance & Ratings ──────────────────────
+
+  static Future<List<DailyStaff>> getStaff({
+    String? role,
+    bool mineOnly = false,
+  }) {
+    final params = <String>[];
+    if (role != null && role.isNotEmpty && role != 'All') {
+      params.add('role=${Uri.encodeQueryComponent(role)}');
+    }
+    if (mineOnly) {
+      params.add('mine_only=true');
+    }
+    final query = params.isEmpty ? '' : '?${params.join('&')}';
+    return _get(
+      '/staff$query',
+      (d) => (d as List).map((e) => DailyStaff.fromJson(e)).toList(),
+    );
+  }
+
+  static Future<DailyStaff> addStaff(Map<String, dynamic> data) =>
+      _post('/staff', data).then(DailyStaff.fromJson);
+
+  static Future<void> deleteStaff(int staffId) => _delete('/staff/$staffId');
+
+  static Future<void> assignStaffHouse(int staffId, {String? houseno}) =>
+      _post('/staff/$staffId/assign', {
+        if (houseno != null && houseno.trim().isNotEmpty)
+          'houseno': houseno.trim().toUpperCase(),
+      });
+
+  static Future<void> unassignStaffHouse(int staffId, String houseno) =>
+      _delete(
+        '/staff/$staffId/assign/${Uri.encodeComponent(houseno.trim().toUpperCase())}',
+      );
+
+  static Future<DailyStaff> checkinStaff(int staffId) =>
+      _post('/staff/$staffId/checkin', {}).then(DailyStaff.fromJson);
+
+  static Future<DailyStaff> checkoutStaff(int staffId) =>
+      _post('/staff/$staffId/checkout', {}).then(DailyStaff.fromJson);
+
+  static Future<List<StaffAttendanceRecord>> getStaffAttendance(int staffId) =>
+      _get(
+        '/staff/$staffId/attendance',
+        (d) => (d as List).map((e) => StaffAttendanceRecord.fromJson(e)).toList(),
+      );
+
+  static Future<DailyStaff> rateStaff(
+    int staffId, {
+    required int rating,
+    String comment = '',
+  }) =>
+      _post('/staff/$staffId/review', {
+        'rating': rating,
+        'comment': comment.trim(),
+      }).then(DailyStaff.fromJson);
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(

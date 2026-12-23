@@ -2,11 +2,12 @@
  * guard_home.dart
  *
  * Dedicated Gatekeeper console for security guard accounts (role == 'guard').
- * Features 3 tabs in FloatingGlassNavBar:
+ * Features 4 tabs in FloatingGlassNavBar:
  *   1. Gate Desk: OTP guest pass verification, walk-in visitor logging, and
  *      1-tap visitor check-out.
- *   2. Vehicles: Live plate/unit/slot lookup across the society.
- *   3. Contacts: Emergency SOS & vendor helplines with 1-tap dialing.
+ *   2. Daily Help: Register maids/cooks/drivers and toggle gate Check-In / Out.
+ *   3. Vehicles: Live plate/unit/slot lookup across the society.
+ *   4. Contacts: Emergency SOS & vendor helplines with 1-tap dialing.
  */
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import 'api_service.dart';
 import 'gate_directory_tab.dart';
 import 'login_page.dart';
 import 'models.dart';
+import 'staff_directory_view.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
 
@@ -118,6 +120,7 @@ class _GuardHomeState extends State<GuardHome> {
               index: _idx,
               children: [
                 _GateDeskTab(key: _deskKey),
+                StaffDirectoryView(member: widget.member),
                 VehicleRegistryView(
                   member: widget.member,
                   allowRegister: false,
@@ -143,6 +146,11 @@ class _GuardHomeState extends State<GuardHome> {
             icon: Icon(Icons.door_front_door_outlined),
             selectedIcon: Icon(Icons.door_front_door_rounded),
             label: 'Gate Desk',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.cleaning_services_outlined),
+            selectedIcon: Icon(Icons.cleaning_services_rounded),
+            label: 'Daily Help',
           ),
           NavigationDestination(
             icon: Icon(Icons.directions_car_outlined),

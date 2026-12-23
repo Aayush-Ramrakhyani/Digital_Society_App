@@ -285,6 +285,50 @@ def init_db() -> None:
                 FOREIGN KEY (amenity_id) REFERENCES amenities(id) ON DELETE CASCADE,
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS daily_staff (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id    TEXT NOT NULL DEFAULT 'DEFAULT',
+                name          TEXT NOT NULL,
+                role_type     TEXT NOT NULL DEFAULT 'Maid',
+                phone         TEXT DEFAULT '',
+                badge_code    TEXT NOT NULL,
+                is_inside     INTEGER DEFAULT 0,
+                last_checkin  TEXT,
+                last_checkout TEXT,
+                created_at    TEXT NOT NULL,
+                UNIQUE(society_id, badge_code)
+            );
+
+            CREATE TABLE IF NOT EXISTS staff_assignments (
+                id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                staff_id INTEGER NOT NULL,
+                houseno  TEXT NOT NULL,
+                FOREIGN KEY (staff_id) REFERENCES daily_staff(id) ON DELETE CASCADE,
+                FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE,
+                UNIQUE(staff_id, houseno)
+            );
+
+            CREATE TABLE IF NOT EXISTS staff_attendance (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                staff_id      INTEGER NOT NULL,
+                society_id    TEXT NOT NULL DEFAULT 'DEFAULT',
+                checkin_time  TEXT NOT NULL,
+                checkout_time TEXT,
+                logged_by     TEXT NOT NULL,
+                FOREIGN KEY (staff_id) REFERENCES daily_staff(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS staff_reviews (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                staff_id   INTEGER NOT NULL,
+                houseno    TEXT NOT NULL,
+                rating     INTEGER NOT NULL,
+                comment    TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (staff_id) REFERENCES daily_staff(id) ON DELETE CASCADE,
+                UNIQUE(staff_id, houseno)
+            );
         """)
 
         conn.execute(
@@ -566,6 +610,22 @@ class BookingCreate(BaseModel):
     booking_date: str
     time_slot: str
     purpose: str = ""
+
+
+class StaffCreate(BaseModel):
+    name: str
+    role_type: str = "Maid"
+    phone: str = ""
+    houses: List[str] = Field(default_factory=list)
+
+
+class StaffAssignRequest(BaseModel):
+    houseno: Optional[str] = None
+
+
+class StaffReviewCreate(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = ""
 
 
 class PasswordChangeRequest(BaseModel):
@@ -2412,3 +2472,367 @@ def create_sqlite_backup(_: dict = Depends(require_committee)):
 
     size_bytes = os.path.getsize(dest_path)
     return {"filename": fname, "size_bytes": size_bytes}
+
+
+# ── Daily Domestic Help / Staff Attendance & Ratings ───────────────────────────
+
+
+def _serialize_staff_row(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    caller_house: str,
+) -> dict:
+    sid = row["id"]
+    houses = [
+        r["houseno"]
+        for r in conn.execute(
+            "SELECT houseno FROM staff_assignments WHERE staff_id = ? ORDER BY houseno",
+            (sid,),
+        ).fetchall()
+    ]
+    rev_agg = conn.execute(
+        """
+        SELECT COALESCE(AVG(rating), 0) AS avg_rating, COUNT(*) AS review_count
+        FROM staff_reviews
+        WHERE staff_id = ?
+        """,
+        (sid,),
+    ).fetchone()
+    my_rev = conn.execute(
+        """
+        SELECT rating, comment FROM staff_reviews
+        WHERE staff_id = ? AND UPPER(houseno) = UPPER(?)
+        """,
+        (sid, caller_house),
+    ).fetchone()
+
+    return {
+        "id": sid,
+        "name": row["name"],
+        "role_type": row["role_type"],
+        "phone": row["phone"] or "",
+        "badge_code": row["badge_code"],
+        "is_inside": bool(row["is_inside"]),
+        "last_checkin": row["last_checkin"],
+        "last_checkout": row["last_checkout"],
+        "assigned_houses": houses,
+        "avg_rating": round(float(rev_agg["avg_rating"]), 1),
+        "review_count": int(rev_agg["review_count"]),
+        "my_rating": int(my_rev["rating"]) if my_rev else None,
+        "my_comment": my_rev["comment"] if my_rev else None,
+    }
+
+
+@app.get("/staff")
+def get_staff(
+    role: Optional[str] = None,
+    mine_only: bool = False,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        if role and role.strip() and role.strip().lower() != "all":
+            rows = conn.execute(
+                """
+                SELECT * FROM daily_staff
+                WHERE society_id = ? AND LOWER(role_type) = LOWER(?)
+                ORDER BY is_inside DESC, name ASC
+                """,
+                (user["society_id"], role.strip()),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM daily_staff
+                WHERE society_id = ?
+                ORDER BY is_inside DESC, name ASC
+                """,
+                (user["society_id"],),
+            ).fetchall()
+
+        result = [_serialize_staff_row(conn, r, user["houseno"]) for r in rows]
+
+    if mine_only:
+        caller = user["houseno"].upper()
+        result = [
+            s for s in result if caller in [h.upper() for h in s["assigned_houses"]]
+        ]
+    return result
+
+
+@app.post("/staff")
+def add_staff(
+    s: StaffCreate,
+    user: dict = Depends(require_guard_or_committee),
+):
+    name = s.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Staff name is required.")
+
+    with db_session() as conn:
+        badge_code = ""
+        for _ in range(10):
+            candidate = f"ST-{secrets.randbelow(9000) + 1000}"
+            exists = conn.execute(
+                "SELECT 1 FROM daily_staff WHERE society_id = ? AND badge_code = ?",
+                (user["society_id"], candidate),
+            ).fetchone()
+            if exists is None:
+                badge_code = candidate
+                break
+
+        cur = conn.execute(
+            """
+            INSERT INTO daily_staff
+                (society_id, name, role_type, phone, badge_code, is_inside, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+            """,
+            (
+                user["society_id"],
+                name,
+                s.role_type.strip() or "Maid",
+                s.phone.strip(),
+                badge_code,
+                _today_iso(),
+            ),
+        )
+        staff_id = cur.lastrowid
+
+        for h in s.houses:
+            hn = h.strip().upper()
+            if not hn:
+                continue
+            try:
+                conn.execute(
+                    "INSERT OR IGNORE INTO staff_assignments (staff_id, houseno) VALUES (?, ?)",
+                    (staff_id, hn),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"House number {hn} does not exist.",
+                ) from exc
+
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM daily_staff WHERE id = ?", (staff_id,)
+        ).fetchone()
+        return _serialize_staff_row(conn, row, user["houseno"])
+
+
+@app.delete("/staff/{staff_id}")
+def delete_staff(
+    staff_id: int,
+    user: dict = Depends(require_committee),
+):
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM daily_staff WHERE id = ? AND society_id = ?",
+            (staff_id, user["society_id"]),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Staff profile not found")
+    return {"response": "deleted"}
+
+
+@app.post("/staff/{staff_id}/assign")
+def assign_staff_house(
+    staff_id: int,
+    req: StaffAssignRequest,
+    user: dict = Depends(get_current_user),
+):
+    if user["role"] in (COMMITTEE_ROLES | GUARD_ROLES) and req.houseno:
+        target_house = req.houseno.strip().upper()
+    else:
+        if req.houseno and req.houseno.strip().upper() != user["houseno"].upper():
+            raise HTTPException(
+                status_code=403,
+                detail="Residents can only assign daily help to their own unit.",
+            )
+        target_house = user["houseno"].upper()
+
+    with db_session() as conn:
+        staff = conn.execute(
+            "SELECT id FROM daily_staff WHERE id = ? AND society_id = ?",
+            (staff_id, user["society_id"]),
+        ).fetchone()
+        if staff is None:
+            raise HTTPException(status_code=404, detail="Staff profile not found")
+        try:
+            conn.execute(
+                "INSERT OR IGNORE INTO staff_assignments (staff_id, houseno) VALUES (?, ?)",
+                (staff_id, target_house),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"House number {target_house} does not exist.",
+            ) from exc
+    return {"response": "assigned", "houseno": target_house}
+
+
+@app.delete("/staff/{staff_id}/assign/{houseno}")
+def unassign_staff_house(
+    staff_id: int,
+    houseno: str,
+    user: dict = Depends(get_current_user),
+):
+    target_house = houseno.strip().upper()
+    if (
+        user["role"] not in (COMMITTEE_ROLES | GUARD_ROLES)
+        and target_house != user["houseno"].upper()
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Residents can only unlink daily help from their own unit.",
+        )
+
+    with db_session() as conn:
+        conn.execute(
+            "DELETE FROM staff_assignments WHERE staff_id = ? AND UPPER(houseno) = ?",
+            (staff_id, target_house),
+        )
+        conn.commit()
+    return {"response": "unassigned"}
+
+
+@app.post("/staff/{staff_id}/checkin")
+def checkin_staff(
+    staff_id: int,
+    user: dict = Depends(require_guard_or_committee),
+):
+    stamp = _now_stamp()
+    with db_session() as conn:
+        staff = conn.execute(
+            "SELECT * FROM daily_staff WHERE id = ? AND society_id = ?",
+            (staff_id, user["society_id"]),
+        ).fetchone()
+        if staff is None:
+            raise HTTPException(status_code=404, detail="Staff profile not found")
+        if staff["is_inside"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{staff['name']} is already checked in.",
+            )
+        conn.execute(
+            """
+            UPDATE daily_staff
+            SET is_inside = 1, last_checkin = ?
+            WHERE id = ?
+            """,
+            (stamp, staff_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO staff_attendance (staff_id, society_id, checkin_time, logged_by)
+            VALUES (?, ?, ?, ?)
+            """,
+            (staff_id, user["society_id"], stamp, user["familyname"]),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM daily_staff WHERE id = ?", (staff_id,)
+        ).fetchone()
+        return _serialize_staff_row(conn, updated, user["houseno"])
+
+
+@app.post("/staff/{staff_id}/checkout")
+def checkout_staff(
+    staff_id: int,
+    user: dict = Depends(require_guard_or_committee),
+):
+    stamp = _now_stamp()
+    with db_session() as conn:
+        staff = conn.execute(
+            "SELECT * FROM daily_staff WHERE id = ? AND society_id = ?",
+            (staff_id, user["society_id"]),
+        ).fetchone()
+        if staff is None:
+            raise HTTPException(status_code=404, detail="Staff profile not found")
+        if not staff["is_inside"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{staff['name']} is not currently checked in.",
+            )
+        conn.execute(
+            """
+            UPDATE daily_staff
+            SET is_inside = 0, last_checkout = ?
+            WHERE id = ?
+            """,
+            (stamp, staff_id),
+        )
+        open_log = conn.execute(
+            """
+            SELECT id FROM staff_attendance
+            WHERE staff_id = ? AND checkout_time IS NULL
+            ORDER BY id DESC LIMIT 1
+            """,
+            (staff_id,),
+        ).fetchone()
+        if open_log is not None:
+            conn.execute(
+                "UPDATE staff_attendance SET checkout_time = ? WHERE id = ?",
+                (stamp, open_log["id"]),
+            )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM daily_staff WHERE id = ?", (staff_id,)
+        ).fetchone()
+        return _serialize_staff_row(conn, updated, user["houseno"])
+
+
+@app.get("/staff/{staff_id}/attendance")
+def get_staff_attendance(
+    staff_id: int,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        staff = conn.execute(
+            "SELECT id FROM daily_staff WHERE id = ? AND society_id = ?",
+            (staff_id, user["society_id"]),
+        ).fetchone()
+        if staff is None:
+            raise HTTPException(status_code=404, detail="Staff profile not found")
+        rows = conn.execute(
+            """
+            SELECT * FROM staff_attendance
+            WHERE staff_id = ?
+            ORDER BY id DESC
+            LIMIT 30
+            """,
+            (staff_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/staff/{staff_id}/review")
+def rate_staff(
+    staff_id: int,
+    rev: StaffReviewCreate,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        staff = conn.execute(
+            "SELECT id FROM daily_staff WHERE id = ? AND society_id = ?",
+            (staff_id, user["society_id"]),
+        ).fetchone()
+        if staff is None:
+            raise HTTPException(status_code=404, detail="Staff profile not found")
+        conn.execute(
+            """
+            INSERT INTO staff_reviews (staff_id, houseno, rating, comment, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(staff_id, houseno) DO UPDATE SET
+                rating = excluded.rating,
+                comment = excluded.comment,
+                created_at = excluded.created_at
+            """,
+            (staff_id, user["houseno"].upper(), rev.rating, rev.comment.strip(), _today_iso()),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM daily_staff WHERE id = ?", (staff_id,)
+        ).fetchone()
+        return _serialize_staff_row(conn, updated, user["houseno"])

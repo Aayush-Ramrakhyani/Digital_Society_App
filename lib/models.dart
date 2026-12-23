@@ -546,3 +546,78 @@ class AmenityBooking {
         status: j['status'] ?? 'Confirmed',
       );
 }
+
+class DailyStaff {
+  final int id;
+  final String name;
+  final String roleType;
+  final String phone;
+  final String badgeCode;
+  final bool isInside;
+  final String? lastCheckin;
+  final String? lastCheckout;
+  final List<String> assignedHouses;
+  final double avgRating;
+  final int reviewCount;
+  final int? myRating;
+  final String? myComment;
+
+  const DailyStaff({
+    required this.id,
+    required this.name,
+    required this.roleType,
+    required this.phone,
+    required this.badgeCode,
+    required this.isInside,
+    this.lastCheckin,
+    this.lastCheckout,
+    required this.assignedHouses,
+    required this.avgRating,
+    required this.reviewCount,
+    this.myRating,
+    this.myComment,
+  });
+
+  factory DailyStaff.fromJson(Map<String, dynamic> j) => DailyStaff(
+        id: j['id'] as int? ?? 0,
+        name: j['name'] ?? '',
+        roleType: j['role_type'] ?? 'Maid',
+        phone: j['phone'] ?? '',
+        badgeCode: j['badge_code'] ?? '',
+        isInside: j['is_inside'] == true,
+        lastCheckin: j['last_checkin'] as String?,
+        lastCheckout: j['last_checkout'] as String?,
+        assignedHouses: (j['assigned_houses'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .toList(),
+        avgRating: (j['avg_rating'] as num?)?.toDouble() ?? 0.0,
+        reviewCount: (j['review_count'] as num?)?.toInt() ?? 0,
+        myRating: (j['my_rating'] as num?)?.toInt(),
+        myComment: j['my_comment'] as String?,
+      );
+}
+
+class StaffAttendanceRecord {
+  final int id;
+  final int staffId;
+  final String checkinTime;
+  final String? checkoutTime;
+  final String loggedBy;
+
+  const StaffAttendanceRecord({
+    required this.id,
+    required this.staffId,
+    required this.checkinTime,
+    this.checkoutTime,
+    required this.loggedBy,
+  });
+
+  factory StaffAttendanceRecord.fromJson(Map<String, dynamic> j) =>
+      StaffAttendanceRecord(
+        id: j['id'] as int? ?? 0,
+        staffId: (j['staff_id'] as num?)?.toInt() ?? 0,
+        checkinTime: j['checkin_time'] ?? '',
+        checkoutTime: j['checkout_time'] as String?,
+        loggedBy: j['logged_by'] ?? '',
+      );
+}

@@ -369,4 +369,111 @@ void main() {
     final amenities = await ApiService.getAmenities();
     expect(amenities.single.name, 'Clubhouse Hall');
   });
+
+  test('daily staff attendance, check-in/out and resident ratings work',
+      () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/staff' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 1,
+                'name': 'Sunita Devi',
+                'role_type': 'Maid',
+                'phone': '9876500001',
+                'badge_code': 'DH-101',
+                'is_inside': false,
+                'last_checkin': null,
+                'last_checkout': null,
+                'assigned_houses': ['A101'],
+                'avg_rating': 4.5,
+                'review_count': 2,
+                'my_rating': 5,
+                'my_comment': 'Punctual',
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/staff/1/checkin' && req.method == 'POST') {
+          return http.Response(
+            jsonEncode({
+              'id': 1,
+              'name': 'Sunita Devi',
+              'role_type': 'Maid',
+              'phone': '9876500001',
+              'badge_code': 'DH-101',
+              'is_inside': true,
+              'last_checkin': '2026-12-23 08:15',
+              'last_checkout': null,
+              'assigned_houses': ['A101'],
+              'avg_rating': 4.5,
+              'review_count': 2,
+              'my_rating': 5,
+              'my_comment': 'Punctual',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/staff/1/review' && req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['rating'], 5);
+          return http.Response(
+            jsonEncode({
+              'id': 1,
+              'name': 'Sunita Devi',
+              'role_type': 'Maid',
+              'phone': '9876500001',
+              'badge_code': 'DH-101',
+              'is_inside': true,
+              'last_checkin': '2026-12-23 08:15',
+              'last_checkout': null,
+              'assigned_houses': ['A101'],
+              'avg_rating': 4.7,
+              'review_count': 3,
+              'my_rating': 5,
+              'my_comment': 'Very reliable',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/staff/1/attendance' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 9,
+                'staff_id': 1,
+                'checkin_time': '2026-12-23 08:15',
+                'checkout_time': null,
+                'logged_by': 'Guard',
+              },
+            ]),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final staff = await ApiService.getStaff();
+    expect(staff.single.name, 'Sunita Devi');
+    expect(staff.single.assignedHouses, ['A101']);
+    expect(staff.single.avgRating, 4.5);
+
+    final checkedIn = await ApiService.checkinStaff(1);
+    expect(checkedIn.isInside, isTrue);
+
+    final rated = await ApiService.rateStaff(
+      1,
+      rating: 5,
+      comment: 'Very reliable',
+    );
+    expect(rated.avgRating, 4.7);
+    expect(rated.reviewCount, 3);
+
+    final logs = await ApiService.getStaffAttendance(1);
+    expect(logs.single.loggedBy, 'Guard');
+    expect(logs.single.checkoutTime, isNull);
+  });
 }
