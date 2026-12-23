@@ -124,6 +124,14 @@ class Complaint {
   String? action;
   String? feedback;
   String? photoUrl;
+  final String priority;
+  final String? slaDueDate;
+  final bool slaBreached;
+  final bool escalated;
+  final String? escalatedAt;
+  final String? escalationNote;
+  final int? residentRating;
+  final String? residentReview;
 
   Complaint({
     this.id,
@@ -136,6 +144,14 @@ class Complaint {
     this.action,
     this.feedback,
     this.photoUrl,
+    this.priority = 'Medium',
+    this.slaDueDate,
+    this.slaBreached = false,
+    this.escalated = false,
+    this.escalatedAt,
+    this.escalationNote,
+    this.residentRating,
+    this.residentReview,
   });
 
   factory Complaint.fromJson(Map<String, dynamic> j) => Complaint(
@@ -149,6 +165,14 @@ class Complaint {
         action: j['action'] as String?,
         feedback: j['feedback'] as String?,
         photoUrl: j['photo_url'] as String?,
+        priority: j['priority'] ?? 'Medium',
+        slaDueDate: j['sla_due_date'] as String?,
+        slaBreached: j['sla_breached'] == true,
+        escalated: j['escalated'] == true,
+        escalatedAt: j['escalated_at'] as String?,
+        escalationNote: j['escalation_note'] as String?,
+        residentRating: (j['resident_rating'] as num?)?.toInt(),
+        residentReview: j['resident_review'] as String?,
       );
 }
 

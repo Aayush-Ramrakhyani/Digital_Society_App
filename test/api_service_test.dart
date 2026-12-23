@@ -782,4 +782,67 @@ void main() {
     final waived = await ApiService.waiveMaintenancePenalty(9);
     expect(waived['amount'], 1500);
   });
+
+  test('complaint SLA escalation and resident resolution ratings work',
+      () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/complaints/12/escalate' && req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['note'], 'Water flooding');
+          return http.Response(
+            jsonEncode({
+              'id': 12,
+              'houseno': 'A101',
+              'title': 'Pipe burst',
+              'description': 'Main line',
+              'date': '2026-12-18',
+              'status': 'Pending',
+              'priority': 'Urgent',
+              'sla_due_date': '2026-12-19',
+              'sla_breached': true,
+              'escalated': true,
+              'escalation_note': 'Water flooding',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/complaints/12/rate' && req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['rating'], 5);
+          return http.Response(
+            jsonEncode({
+              'id': 12,
+              'houseno': 'A101',
+              'title': 'Pipe burst',
+              'description': 'Main line',
+              'date': '2026-12-18',
+              'status': 'Resolved',
+              'priority': 'Urgent',
+              'sla_due_date': '2026-12-19',
+              'sla_breached': false,
+              'escalated': true,
+              'resident_rating': 5,
+              'resident_review': 'Fixed swiftly',
+            }),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final esc = await ApiService.escalateComplaint(12, note: 'Water flooding');
+    expect(esc.escalated, isTrue);
+    expect(esc.slaBreached, isTrue);
+    expect(esc.priority, 'Urgent');
+
+    final rated = await ApiService.rateComplaint(
+      12,
+      rating: 5,
+      review: 'Fixed swiftly',
+    );
+    expect(rated.residentRating, 5);
+    expect(rated.residentReview, 'Fixed swiftly');
+  });
 }

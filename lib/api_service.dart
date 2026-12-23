@@ -843,6 +843,25 @@ class ApiService {
   ) =>
       _post('/maintenance/$maintenanceId/waive-penalty', {});
 
+  // ── Complaint SLA Escalation & Resident Ratings ────────────────────────────
+
+  static Future<Complaint> escalateComplaint(
+    int complaintId, {
+    String note = '',
+  }) =>
+      _post('/complaints/$complaintId/escalate', {'note': note.trim()})
+          .then(Complaint.fromJson);
+
+  static Future<Complaint> rateComplaint(
+    int complaintId, {
+    required int rating,
+    String review = '',
+  }) =>
+      _post('/complaints/$complaintId/rate', {
+        'rating': rating,
+        'review': review.trim(),
+      }).then(Complaint.fromJson);
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(

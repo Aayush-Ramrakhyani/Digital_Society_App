@@ -31,6 +31,159 @@ class ComplaintsTabState extends State<ComplaintsTab> {
 
   static const _statuses = ['All', 'Pending', 'In Progress', 'Resolved'];
 
+  void _openEscalateDialog(Complaint c) {
+    final g = context.griha;
+    final noteCtrl = TextEditingController();
+    bool saving = false;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Escalate to Committee'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Flag "${c.title}" for urgent Committee review${c.slaBreached ? ' (SLA Breached)' : ''}.',
+                style: TextStyle(fontSize: 13, color: g.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Escalation Reason (optional)',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: g.danger),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDialogState(() => saving = true);
+                      try {
+                        await ApiService.escalateComplaint(
+                          c.id!,
+                          note: noteCtrl.text,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        await load();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Complaint escalated to Committee'),
+                          ),
+                        );
+                      } catch (e) {
+                        setDialogState(() => saving = false);
+                        if (!ctx.mounted) return;
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(content: Text(ApiService.friendlyError(e))),
+                        );
+                      }
+                    },
+              child: const Text('Escalate Now'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(noteCtrl.dispose);
+  }
+
+  void _openRateDialog(Complaint c) {
+    final g = context.griha;
+    int stars = c.residentRating ?? 5;
+    final reviewCtrl = TextEditingController(text: c.residentReview ?? '');
+    bool saving = false;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Rate Resolution'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'How satisfied are you with how "${c.title}" was resolved?',
+                  style: TextStyle(fontSize: 13, color: g.textSecondary),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(5, (i) {
+                    final s = i + 1;
+                    return IconButton(
+                      onPressed: () => setDialogState(() => stars = s),
+                      icon: Icon(
+                        s <= stars
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
+                        color: s <= stars ? g.warning : g.textSecondary,
+                      ),
+                    );
+                  }),
+                ),
+                TextField(
+                  controller: reviewCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Closure Feedback (optional)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDialogState(() => saving = true);
+                      try {
+                        await ApiService.rateComplaint(
+                          c.id!,
+                          rating: stars,
+                          review: reviewCtrl.text,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        await load();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Submitted $stars★ resolution rating'),
+                          ),
+                        );
+                      } catch (e) {
+                        setDialogState(() => saving = false);
+                        if (!ctx.mounted) return;
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(content: Text(ApiService.friendlyError(e))),
+                        );
+                      }
+                    },
+              child: const Text('Submit Rating'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(reviewCtrl.dispose);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -158,6 +311,55 @@ class ComplaintsTabState extends State<ComplaintsTab> {
                 ],
               ),
               const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  GrihaStatusBadge(
+                    label: '${c.priority} Priority',
+                    color: c.priority == 'Urgent' || c.priority == 'High'
+                        ? g.danger
+                        : g.primary,
+                    background: c.priority == 'Urgent' || c.priority == 'High'
+                        ? g.dangerBg
+                        : g.primary.withValues(alpha: 0.12),
+                  ),
+                  if (c.slaDueDate != null && c.slaDueDate!.isNotEmpty)
+                    GrihaStatusBadge(
+                      label: c.slaBreached
+                          ? 'SLA Breached (${c.slaDueDate})'
+                          : 'SLA Due: ${c.slaDueDate}',
+                      color: c.slaBreached ? g.danger : g.textSecondary,
+                      background: c.slaBreached ? g.dangerBg : g.background,
+                    ),
+                  if (c.escalated)
+                    GrihaStatusBadge(
+                      label: 'ESCALATED',
+                      color: g.warningFg,
+                      background: g.warningBg,
+                    ),
+                  if (c.residentRating != null)
+                    GrihaStatusBadge(
+                      label: 'Rated ${c.residentRating}★',
+                      color: g.warningFg,
+                      background: g.warningBg,
+                    ),
+                ],
+              ),
+              if (c.escalated &&
+                  c.escalationNote != null &&
+                  c.escalationNote!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Escalation note: ${c.escalationNote}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: g.warningFg,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
               Text(
                 c.description,
                 style: TextStyle(
@@ -212,7 +414,47 @@ class ComplaintsTabState extends State<ComplaintsTab> {
                 color: g.success,
                 showConnector: false,
               ),
-              const SizedBox(height: 20),
+              if (c.id != null && !isDone && !c.escalated) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: g.danger,
+                      side: BorderSide(color: g.danger.withValues(alpha: 0.45)),
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      _openEscalateDialog(c);
+                    },
+                    icon: const Icon(Icons.priority_high_rounded, size: 17),
+                    label: Text(
+                      c.slaBreached
+                          ? 'Escalate Overdue Issue'
+                          : 'Escalate to Committee',
+                    ),
+                  ),
+                ),
+              ],
+              if (c.id != null && isDone) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      _openRateDialog(c);
+                    },
+                    icon: const Icon(Icons.star_rounded, size: 17),
+                    label: Text(
+                      c.residentRating != null
+                          ? 'Update Your ${c.residentRating}★ Rating'
+                          : 'Rate Resolution Satisfaction',
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
@@ -445,6 +687,26 @@ class _ComplaintCard extends StatelessWidget {
                       TextStyle(fontSize: 12, color: g.textSecondary),
                     ),
                   ),
+                  if (complaint.escalated || complaint.slaBreached) ...[
+                    const SizedBox(width: 8),
+                    GrihaStatusBadge(
+                      label: complaint.escalated ? 'ESCALATED' : 'SLA DUE',
+                      color:
+                          complaint.escalated ? g.warningFg : g.danger,
+                      background:
+                          complaint.escalated ? g.warningBg : g.dangerBg,
+                    ),
+                  ] else if (complaint.residentRating != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '${complaint.residentRating}★',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: g.warningFg,
+                      ),
+                    ),
+                  ],
                   if (complaint.finishDate != null &&
                       complaint.finishDate!.isNotEmpty) ...[
                     const SizedBox(width: 10),

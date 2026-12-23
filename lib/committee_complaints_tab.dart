@@ -30,7 +30,13 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
   String _search = '';
   String _statusFilter = 'All';
 
-  static const _statuses = ['All', 'Pending', 'In Progress', 'Resolved'];
+  static const _statuses = [
+    'All',
+    'Escalated',
+    'Pending',
+    'In Progress',
+    'Resolved',
+  ];
 
   @override
   void initState() {
@@ -82,14 +88,21 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
           c.title.toLowerCase().contains(q) ||
           c.houseno.toLowerCase().contains(q) ||
           c.description.toLowerCase().contains(q);
-      final matchStatus = _statusFilter == 'All' || c.status == _statusFilter;
+      final matchStatus = _statusFilter == 'All' ||
+          (_statusFilter == 'Escalated'
+              ? (c.escalated || c.slaBreached)
+              : c.status == _statusFilter);
       return matchSearch && matchStatus;
     }).toList();
   }
 
-  int _countFor(String status) => status == 'All'
-      ? _complaints.length
-      : _complaints.where((c) => c.status == status).length;
+  int _countFor(String status) {
+    if (status == 'All') return _complaints.length;
+    if (status == 'Escalated') {
+      return _complaints.where((c) => c.escalated || c.slaBreached).length;
+    }
+    return _complaints.where((c) => c.status == status).length;
+  }
 
   Color _statusColor(GrihaThemeColors g, String s) {
     switch (s) {
@@ -205,6 +218,20 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
                                               ),
                                             ),
                                             const Spacer(),
+                                            if (c.escalated || c.slaBreached) ...[
+                                              GrihaStatusBadge(
+                                                label: c.escalated
+                                                    ? 'ESCALATED'
+                                                    : 'SLA BREACHED',
+                                                color: c.escalated
+                                                    ? g.warningFg
+                                                    : g.danger,
+                                                background: c.escalated
+                                                    ? g.warningBg
+                                                    : g.dangerBg,
+                                              ),
+                                              const SizedBox(width: 6),
+                                            ],
                                             GrihaStatusBadge(
                                               label: c.status,
                                               color: stColor,
@@ -261,6 +288,20 @@ class CommitteeComplaintsTabState extends State<CommitteeComplaintsTab> {
                                                     fontSize: 11.5,
                                                     color: g.success,
                                                   ),
+                                                ),
+                                              ),
+                                            ],
+                                            if (c.residentRating != null) ...[
+                                              const SizedBox(width: 8),
+                                              Icon(Icons.star_rounded,
+                                                  size: 13, color: g.warning),
+                                              const SizedBox(width: 2),
+                                              Text(
+                                                '${c.residentRating}★',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: g.warningFg,
                                                 ),
                                               ),
                                             ],
@@ -419,6 +460,56 @@ class _UpdateSheetState extends State<_UpdateSheet> {
               '${widget.complaint.houseno} · ${widget.complaint.title}',
               style: TextStyle(color: g.textSecondary, fontSize: 13),
             ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                GrihaStatusBadge(
+                  label: '${widget.complaint.priority} Priority',
+                  color: g.primary,
+                  background: g.primary.withValues(alpha: 0.12),
+                ),
+                if (widget.complaint.slaDueDate != null)
+                  GrihaStatusBadge(
+                    label: widget.complaint.slaBreached
+                        ? 'SLA Breached (${widget.complaint.slaDueDate})'
+                        : 'SLA: ${widget.complaint.slaDueDate}',
+                    color: widget.complaint.slaBreached
+                        ? g.danger
+                        : g.textSecondary,
+                    background: widget.complaint.slaBreached
+                        ? g.dangerBg
+                        : g.background,
+                  ),
+                if (widget.complaint.escalated)
+                  GrihaStatusBadge(
+                    label: 'ESCALATED',
+                    color: g.warningFg,
+                    background: g.warningBg,
+                  ),
+              ],
+            ),
+            if (widget.complaint.residentRating != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: g.warningBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'Resident Rating: ${widget.complaint.residentRating}★'
+                  '${(widget.complaint.residentReview ?? '').isNotEmpty ? ' · "${widget.complaint.residentReview}"' : ''}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: g.warningFg,
+                  ),
+                ),
+              ),
+            ],
             if (widget.complaint.photoUrl != null &&
                 widget.complaint.photoUrl!.isNotEmpty) ...[
               const SizedBox(height: 12),

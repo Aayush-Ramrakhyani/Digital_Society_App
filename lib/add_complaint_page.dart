@@ -29,8 +29,16 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
   final _photoPathCtrl = TextEditingController();
   bool _loading = false;
   String? _selectedCategory;
+  String _priority = 'Medium';
   Uint8List? _photoBytes;
   String? _photoFilename;
+
+  static const _priorities = [
+    ('Low', '10d SLA'),
+    ('Medium', '5d SLA'),
+    ('High', '2d SLA'),
+    ('Urgent', '1d SLA'),
+  ];
 
   static const _categories = [
     'Water Supply',
@@ -84,6 +92,7 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
         'description': desc,
         'date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
         'status': 'Pending',
+        'priority': _priority,
       });
       if (complaintId != null &&
           _photoBytes != null &&
@@ -184,6 +193,30 @@ class _AddComplaintPageState extends State<AddComplaintPage> {
                       }
                     });
                   },
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Priority & Resolution SLA',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: g.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: _priorities.map((p) {
+                final label = p.$1;
+                final sla = p.$2;
+                final sel = _priority == label;
+                return ChoiceChip(
+                  label: Text('$label · $sla'),
+                  selected: sel,
+                  onSelected: (_) => setState(() => _priority = label),
                 );
               }).toList(),
             ),

@@ -68,6 +68,7 @@ MONTH_NAMES = [
 ]
 MONTH_MAP = {name.lower(): idx for idx, name in enumerate(MONTH_NAMES, start=1)}
 ALLOWED_COMPLAINT_STATUSES = {"Pending", "In Progress", "Resolved"}
+PRIORITY_SLA_DAYS = {"Low": 10, "Medium": 5, "High": 2, "Urgent": 1}
 
 
 def _resolve_month(month: str) -> tuple[str, int]:
@@ -148,17 +149,24 @@ def init_db() -> None:
             );
 
             CREATE TABLE IF NOT EXISTS complaints (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                houseno     TEXT NOT NULL,
-                title       TEXT NOT NULL,
-                description TEXT,
-                date        TEXT NOT NULL,
-                status      TEXT DEFAULT 'Pending',
-                finish_date TEXT,
-                action      TEXT,
-                feedback    TEXT,
-                photo_url   TEXT,
-                society_id  TEXT NOT NULL DEFAULT 'DEFAULT',
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                houseno         TEXT NOT NULL,
+                title           TEXT NOT NULL,
+                description     TEXT,
+                date            TEXT NOT NULL,
+                status          TEXT DEFAULT 'Pending',
+                finish_date     TEXT,
+                action          TEXT,
+                feedback        TEXT,
+                photo_url       TEXT,
+                priority        TEXT NOT NULL DEFAULT 'Medium',
+                sla_due_date    TEXT,
+                escalated       INTEGER DEFAULT 0,
+                escalated_at    TEXT,
+                escalation_note TEXT DEFAULT '',
+                resident_rating INTEGER,
+                resident_review TEXT DEFAULT '',
+                society_id      TEXT NOT NULL DEFAULT 'DEFAULT',
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
 
@@ -460,6 +468,34 @@ def init_db() -> None:
         if "society_id" not in complaint_cols:
             conn.execute(
                 "ALTER TABLE complaints ADD COLUMN society_id TEXT NOT NULL DEFAULT 'DEFAULT'"
+            )
+        if "priority" not in complaint_cols:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN priority TEXT NOT NULL DEFAULT 'Medium'"
+            )
+        if "sla_due_date" not in complaint_cols:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN sla_due_date TEXT"
+            )
+        if "escalated" not in complaint_cols:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN escalated INTEGER DEFAULT 0"
+            )
+        if "escalated_at" not in complaint_cols:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN escalated_at TEXT"
+            )
+        if "escalation_note" not in complaint_cols:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN escalation_note TEXT DEFAULT ''"
+            )
+        if "resident_rating" not in complaint_cols:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN resident_rating INTEGER"
+            )
+        if "resident_review" not in complaint_cols:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN resident_review TEXT DEFAULT ''"
             )
 
         for tbl in ("notices", "maintenance", "expenses", "visitors", "vehicles", "contacts"):
@@ -776,6 +812,7 @@ class ComplaintCreate(BaseModel):
     description: str
     date: Optional[str] = None
     status: str = "Pending"
+    priority: str = "Medium"
 
 
 class ComplaintUpdate(BaseModel):
@@ -783,6 +820,16 @@ class ComplaintUpdate(BaseModel):
     action: Optional[str] = None
     feedback: Optional[str] = None
     finish_date: Optional[str] = None
+    priority: Optional[str] = None
+
+
+class ComplaintEscalateRequest(BaseModel):
+    note: str = ""
+
+
+class ComplaintRatingRequest(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    review: str = ""
 
 
 class NoticeCreate(BaseModel):
@@ -1332,6 +1379,42 @@ def delete_notice(notice_id: int, _: dict = Depends(require_committee)):
 # ── Complaints ─────────────────────────────────────────────────────────────────
 
 
+def _normalize_priority(raw: Optional[str]) -> str:
+    cleaned = (raw or "Medium").strip().title()
+    return cleaned if cleaned in PRIORITY_SLA_DAYS else "Medium"
+
+
+def _compute_sla_due_date(filed_date: str, priority: str) -> str:
+    days = PRIORITY_SLA_DAYS.get(priority, 5)
+    try:
+        dt = datetime.strptime((filed_date or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        dt = datetime.now().date()
+    return (dt + timedelta(days=days)).isoformat()
+
+
+def _serialize_complaint_row(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    prio = _normalize_priority(d.get("priority"))
+    sla_due = (d.get("sla_due_date") or "").strip() or _compute_sla_due_date(
+        d.get("date") or "", prio
+    )
+    sla_breached = False
+    if d.get("status") != "Resolved":
+        try:
+            due_dt = datetime.strptime(sla_due, "%Y-%m-%d").date()
+            sla_breached = datetime.now().date() > due_dt
+        except ValueError:
+            sla_breached = False
+    d["priority"] = prio
+    d["sla_due_date"] = sla_due
+    d["sla_breached"] = sla_breached
+    d["escalated"] = bool(d.get("escalated"))
+    d["escalation_note"] = d.get("escalation_note") or ""
+    d["resident_review"] = d.get("resident_review") or ""
+    return d
+
+
 @app.get("/complaints")
 def get_complaints(
     limit: Optional[int] = Query(default=None, ge=1, le=200),
@@ -1349,7 +1432,7 @@ def get_complaints(
                 "SELECT * FROM complaints ORDER BY date DESC, id DESC LIMIT -1 OFFSET ?",
                 (offset,),
             ).fetchall()
-    return [dict(r) for r in rows]
+    return [_serialize_complaint_row(r) for r in rows]
 
 
 @app.get("/complaints/{houseno}")
@@ -1366,7 +1449,7 @@ def get_member_complaints(
             """,
             (houseno,),
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [_serialize_complaint_row(r) for r in rows]
 
 
 @app.post("/complaints")
@@ -1383,13 +1466,16 @@ def add_complaint(
 
     complaint_date = (c.date or "").strip() or _today_iso()
     status_val = c.status if c.status in ALLOWED_COMPLAINT_STATUSES else "Pending"
+    priority = _normalize_priority(c.priority)
+    sla_due = _compute_sla_due_date(complaint_date, priority)
 
     with db_session() as conn:
         try:
             cur = conn.execute(
                 """
-                INSERT INTO complaints (houseno, title, description, date, status, society_id)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO complaints
+                    (houseno, title, description, date, status, priority, sla_due_date, society_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     target_house,
@@ -1397,6 +1483,8 @@ def add_complaint(
                     c.description.strip(),
                     complaint_date,
                     status_val,
+                    priority,
+                    sla_due,
                     user["society_id"],
                 ),
             )
@@ -1503,6 +1591,11 @@ def update_complaint(
         # Clear finish_date cleanly when reopening a resolved complaint
         updates.append("finish_date = NULL")
 
+    if "priority" in fields and u.priority is not None:
+        prio = _normalize_priority(u.priority)
+        updates.append("priority = ?")
+        params.append(prio)
+
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
 
@@ -1516,6 +1609,89 @@ def update_complaint(
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Complaint not found")
     return {"response": "updated"}
+
+
+@app.post("/complaints/{complaint_id}/escalate")
+def escalate_complaint(
+    complaint_id: int,
+    req: ComplaintEscalateRequest,
+    user: dict = Depends(get_current_user),
+):
+    stamp = _now_stamp()
+    note = req.note.strip()[:240]
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM complaints WHERE id = ? AND society_id = ?",
+            (complaint_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Complaint not found")
+        if (
+            user["role"] not in COMMITTEE_ROLES
+            and row["houseno"].upper() != user["houseno"].upper()
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="You can only escalate complaints from your own unit.",
+            )
+        if row["status"] == "Resolved":
+            raise HTTPException(
+                status_code=400, detail="Resolved complaints cannot be escalated."
+            )
+        conn.execute(
+            """
+            UPDATE complaints
+            SET escalated = 1,
+                escalated_at = ?,
+                escalation_note = ?
+            WHERE id = ?
+            """,
+            (stamp, note, complaint_id),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM complaints WHERE id = ?", (complaint_id,)
+        ).fetchone()
+    return _serialize_complaint_row(updated)
+
+
+@app.post("/complaints/{complaint_id}/rate")
+def rate_complaint(
+    complaint_id: int,
+    req: ComplaintRatingRequest,
+    user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM complaints WHERE id = ? AND society_id = ?",
+            (complaint_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Complaint not found")
+        if row["houseno"].upper() != user["houseno"].upper():
+            raise HTTPException(
+                status_code=403,
+                detail="Only the raising household can rate resolution satisfaction.",
+            )
+        if row["status"] != "Resolved":
+            raise HTTPException(
+                status_code=400,
+                detail="Ratings can only be submitted once the complaint is Resolved.",
+            )
+        conn.execute(
+            """
+            UPDATE complaints
+            SET resident_rating = ?,
+                resident_review = ?
+            WHERE id = ?
+            """,
+            (req.rating, req.review.strip()[:240], complaint_id),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM complaints WHERE id = ?", (complaint_id,)
+        ).fetchone()
+    return _serialize_complaint_row(updated)
 
 
 # ── Maintenance ────────────────────────────────────────────────────────────────
