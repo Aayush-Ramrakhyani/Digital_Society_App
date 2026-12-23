@@ -54,7 +54,8 @@ Permissions are enforced on the backend: residents can only touch their own hous
 
 ### Maintenance & Payments
 - Bill a single house or **bulk-bill** the whole society for a month.
-- Residents **submit UPI payment** proof (transaction ID) → status `Verifying` → committee confirms → `Paid`.
+- Residents **pay via their UPI app** (one-tap deep link using the society's UPI ID) and **submit the payment** proof (transaction ID) → status `Verifying` → committee confirms → `Paid`.
+- **Digital receipts** — each paid bill flips to a shareable receipt with one-tap clipboard export; bills show the base amount plus any late fee separately.
 - **Late-fee penalties** — configurable due day, grace period, and flat or percentage late fee; apply automatically or on demand, with per-bill **penalty waiver**.
 - Duplicate billing blocked by a unique (house, month, year) index.
 - **Export the ledger to CSV**.
