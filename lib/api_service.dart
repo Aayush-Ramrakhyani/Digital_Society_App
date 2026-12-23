@@ -708,6 +708,33 @@ class ApiService {
         'comment': comment.trim(),
       }).then(DailyStaff.fromJson);
 
+  // ── Panic / Emergency SOS Alert Broadcast ──────────────────────────────────
+
+  static Future<List<SosAlert>> getSosAlerts({String? status}) {
+    final query = (status != null && status.isNotEmpty)
+        ? '?status=${Uri.encodeQueryComponent(status)}'
+        : '';
+    return _get(
+      '/sos$query',
+      (d) => (d as List).map((e) => SosAlert.fromJson(e)).toList(),
+    );
+  }
+
+  static Future<SosAlert> triggerSos({
+    required String category,
+    String note = '',
+  }) =>
+      _post('/sos', {
+        'category': category.trim(),
+        'note': note.trim(),
+      }).then(SosAlert.fromJson);
+
+  static Future<SosAlert> acknowledgeSos(int alertId) =>
+      _put('/sos/$alertId/acknowledge', {}).then(SosAlert.fromJson);
+
+  static Future<SosAlert> resolveSos(int alertId) =>
+      _put('/sos/$alertId/resolve', {}).then(SosAlert.fromJson);
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(

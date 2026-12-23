@@ -20,6 +20,7 @@ import 'community_hub_tab.dart';
 import 'add_member_page.dart';
 import 'add_notice_page.dart';
 import 'login_page.dart';
+import 'sos_widgets.dart';
 import 'widgets/griha_widgets.dart';
 
 class CommitteeHome extends StatefulWidget {
@@ -37,6 +38,7 @@ class _CommitteeHomeState extends State<CommitteeHome> {
   final _membersKey = GlobalKey<CommitteeMembersTabState>();
   final _complaintsKey = GlobalKey<CommitteeComplaintsTabState>();
   final _noticesKey = GlobalKey<CommitteeNoticesTabState>();
+  final _sosKey = GlobalKey<SosLiveBannerState>();
 
   @override
   void initState() {
@@ -172,6 +174,7 @@ class _CommitteeHomeState extends State<CommitteeHome> {
               },
               onDismiss: () => setState(() => _showPasswordBanner = false),
             ),
+          SosLiveBanner(key: _sosKey, member: widget.member),
           Expanded(
             child: IndexedStack(
               index: _idx,
@@ -182,6 +185,7 @@ class _CommitteeHomeState extends State<CommitteeHome> {
                   onNavigateTab: _switchTab,
                   onQuickAddNotice: _quickAddNotice,
                   onQuickAddFamily: _quickAddFamily,
+                  onSosUpdated: () => _sosKey.currentState?.load(),
                 ),
                 CommitteeMembersTab(key: _membersKey),
                 CommitteeComplaintsTab(key: _complaintsKey),

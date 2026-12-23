@@ -476,4 +476,95 @@ void main() {
     expect(logs.single.loggedBy, 'Guard');
     expect(logs.single.checkoutTime, isNull);
   });
+
+  test('emergency SOS trigger, acknowledge, resolve and listing work',
+      () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/sos' && req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['category'], 'Medical');
+          return http.Response(
+            jsonEncode({
+              'id': 11,
+              'houseno': 'A101',
+              'familyname': 'Sharma',
+              'category': 'Medical',
+              'note': 'Lobby help needed',
+              'status': 'Active',
+              'created_at': '2026-12-23 10:20',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/sos/11/acknowledge' && req.method == 'PUT') {
+          return http.Response(
+            jsonEncode({
+              'id': 11,
+              'houseno': 'A101',
+              'familyname': 'Sharma',
+              'category': 'Medical',
+              'note': 'Lobby help needed',
+              'status': 'Acknowledged',
+              'created_at': '2026-12-23 10:20',
+              'acknowledged_by': 'Main Gate Guard',
+              'acknowledged_at': '2026-12-23 10:21',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/sos/11/resolve' && req.method == 'PUT') {
+          return http.Response(
+            jsonEncode({
+              'id': 11,
+              'houseno': 'A101',
+              'familyname': 'Sharma',
+              'category': 'Medical',
+              'note': 'Lobby help needed',
+              'status': 'Resolved',
+              'created_at': '2026-12-23 10:20',
+              'acknowledged_by': 'Main Gate Guard',
+              'resolved_by': 'Patel',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/sos' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 11,
+                'houseno': 'A101',
+                'familyname': 'Sharma',
+                'category': 'Medical',
+                'note': 'Lobby help needed',
+                'status': 'Active',
+                'created_at': '2026-12-23 10:20',
+              },
+            ]),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final triggered = await ApiService.triggerSos(
+      category: 'Medical',
+      note: 'Lobby help needed',
+    );
+    expect(triggered.isActive, isTrue);
+    expect(triggered.houseno, 'A101');
+
+    final acked = await ApiService.acknowledgeSos(11);
+    expect(acked.isAcknowledged, isTrue);
+    expect(acked.acknowledgedBy, 'Main Gate Guard');
+
+    final resolved = await ApiService.resolveSos(11);
+    expect(resolved.status, 'Resolved');
+    expect(resolved.resolvedBy, 'Patel');
+
+    final alerts = await ApiService.getSosAlerts();
+    expect(alerts.single.category, 'Medical');
+  });
 }

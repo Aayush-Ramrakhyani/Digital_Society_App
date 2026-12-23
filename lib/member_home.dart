@@ -18,6 +18,7 @@ import 'community_hub_tab.dart';
 import 'profile_tab.dart';
 import 'add_complaint_page.dart';
 import 'login_page.dart';
+import 'sos_widgets.dart';
 import 'widgets/griha_widgets.dart';
 
 class MemberHome extends StatefulWidget {
@@ -32,6 +33,7 @@ class _MemberHomeState extends State<MemberHome> {
   int _idx = 0;
   bool _showPasswordBanner = false;
   final _complaintsKey = GlobalKey<ComplaintsTabState>();
+  final _sosKey = GlobalKey<SosLiveBannerState>();
 
   @override
   void initState() {
@@ -104,6 +106,28 @@ class _MemberHomeState extends State<MemberHome> {
           ),
           const ThemeToggleButton(),
           IconButton(
+            tooltip: 'Emergency SOS',
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            onPressed: () => showSosTriggerSheet(
+              context,
+              member: widget.member,
+              onTriggered: () => _sosKey.currentState?.load(),
+            ),
+            icon: Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: g.danger,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.sos_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+            ),
+          ),
+          IconButton(
             icon: const Icon(Icons.how_to_vote_rounded, color: Colors.white),
             tooltip: 'Polls & Amenities',
             onPressed: () {
@@ -143,6 +167,7 @@ class _MemberHomeState extends State<MemberHome> {
               },
               onDismiss: () => setState(() => _showPasswordBanner = false),
             ),
+          SosLiveBanner(key: _sosKey, member: widget.member),
           Expanded(
             child: IndexedStack(
               index: _idx,

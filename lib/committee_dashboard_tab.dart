@@ -12,6 +12,7 @@ import 'api_service.dart';
 import 'community_hub_tab.dart';
 import 'gate_directory_tab.dart';
 import 'models.dart';
+import 'sos_widgets.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
 
@@ -20,6 +21,7 @@ class CommitteeDashboardTab extends StatefulWidget {
   final void Function(int tabIndex, {String? complaintFilter})? onNavigateTab;
   final VoidCallback? onQuickAddNotice;
   final VoidCallback? onQuickAddFamily;
+  final VoidCallback? onSosUpdated;
 
   const CommitteeDashboardTab({
     super.key,
@@ -27,6 +29,7 @@ class CommitteeDashboardTab extends StatefulWidget {
     this.onNavigateTab,
     this.onQuickAddNotice,
     this.onQuickAddFamily,
+    this.onSosUpdated,
   });
 
   @override
@@ -210,6 +213,17 @@ class CommitteeDashboardTabState extends State<CommitteeDashboardTab> {
                   label: 'Fee Ledger',
                   color: g.warningFg,
                   onTap: () => widget.onNavigateTab?.call(4),
+                ),
+                const SizedBox(width: 8),
+                _QuickActionPill(
+                  icon: Icons.sos_rounded,
+                  label: 'SOS Console',
+                  color: g.danger,
+                  onTap: () => showSosConsoleSheet(
+                    context,
+                    member: widget.member,
+                    onUpdated: widget.onSosUpdated,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 _QuickActionPill(

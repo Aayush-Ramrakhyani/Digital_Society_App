@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'api_service.dart';
 import 'models.dart';
+import 'sos_widgets.dart';
 import 'staff_directory_view.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
@@ -94,7 +95,10 @@ class _GateDirectoryTabState extends State<GateDirectoryTab> {
               _VisitorPassesView(member: widget.member),
               StaffDirectoryView(member: widget.member),
               VehicleRegistryView(member: widget.member),
-              ContactsDirectoryView(isCommittee: widget.member.isCommittee),
+              ContactsDirectoryView(
+                isCommittee: widget.member.isCommittee,
+                member: widget.member,
+              ),
             ],
           ),
         ),
@@ -825,7 +829,12 @@ class _VehicleRegistryViewState extends State<VehicleRegistryView> {
 
 class ContactsDirectoryView extends StatefulWidget {
   final bool isCommittee;
-  const ContactsDirectoryView({super.key, required this.isCommittee});
+  final MemberCredential? member;
+  const ContactsDirectoryView({
+    super.key,
+    required this.isCommittee,
+    this.member,
+  });
 
   @override
   State<ContactsDirectoryView> createState() => _ContactsDirectoryViewState();
@@ -1074,6 +1083,8 @@ class _ContactsDirectoryViewState extends State<ContactsDirectoryView> {
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 112),
                   children: [
+                    if (widget.member != null)
+                      SosContactsBannerCard(member: widget.member!),
                     if (widget.isCommittee) ...[
                       ElevatedButton.icon(
                         onPressed: _openAddContactSheet,

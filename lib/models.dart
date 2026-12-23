@@ -621,3 +621,49 @@ class StaffAttendanceRecord {
         loggedBy: j['logged_by'] ?? '',
       );
 }
+
+class SosAlert {
+  final int id;
+  final String houseno;
+  final String familyname;
+  final String category;
+  final String note;
+  final String status;
+  final String createdAt;
+  final String? acknowledgedBy;
+  final String? acknowledgedAt;
+  final String? resolvedBy;
+  final String? resolvedAt;
+
+  const SosAlert({
+    required this.id,
+    required this.houseno,
+    required this.familyname,
+    required this.category,
+    required this.note,
+    required this.status,
+    required this.createdAt,
+    this.acknowledgedBy,
+    this.acknowledgedAt,
+    this.resolvedBy,
+    this.resolvedAt,
+  });
+
+  bool get isActive => status == 'Active';
+  bool get isAcknowledged => status == 'Acknowledged';
+  bool get isOpen => isActive || isAcknowledged;
+
+  factory SosAlert.fromJson(Map<String, dynamic> j) => SosAlert(
+        id: j['id'] as int? ?? 0,
+        houseno: j['houseno'] ?? '',
+        familyname: j['familyname'] ?? '',
+        category: j['category'] ?? 'Security',
+        note: j['note'] ?? '',
+        status: j['status'] ?? 'Active',
+        createdAt: j['created_at'] ?? '',
+        acknowledgedBy: j['acknowledged_by'] as String?,
+        acknowledgedAt: j['acknowledged_at'] as String?,
+        resolvedBy: j['resolved_by'] as String?,
+        resolvedAt: j['resolved_at'] as String?,
+      );
+}

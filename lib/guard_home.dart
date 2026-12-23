@@ -15,6 +15,7 @@ import 'api_service.dart';
 import 'gate_directory_tab.dart';
 import 'login_page.dart';
 import 'models.dart';
+import 'sos_widgets.dart';
 import 'staff_directory_view.dart';
 import 'theme.dart';
 import 'widgets/griha_widgets.dart';
@@ -31,6 +32,7 @@ class _GuardHomeState extends State<GuardHome> {
   int _idx = 0;
   bool _showPasswordBanner = false;
   final _deskKey = GlobalKey<_GateDeskTabState>();
+  final _sosKey = GlobalKey<SosLiveBannerState>();
 
   @override
   void initState() {
@@ -87,6 +89,15 @@ class _GuardHomeState extends State<GuardHome> {
           ),
           const ThemeToggleButton(),
           IconButton(
+            icon: const Icon(Icons.crisis_alert_rounded, color: Colors.white),
+            tooltip: 'SOS Incident Console',
+            onPressed: () => showSosConsoleSheet(
+              context,
+              member: widget.member,
+              onUpdated: () => _sosKey.currentState?.load(),
+            ),
+          ),
+          IconButton(
             icon: const Icon(Icons.key_rounded, color: Colors.white),
             tooltip: 'Change Password',
             onPressed: () async {
@@ -115,6 +126,7 @@ class _GuardHomeState extends State<GuardHome> {
               },
               onDismiss: () => setState(() => _showPasswordBanner = false),
             ),
+          SosLiveBanner(key: _sosKey, member: widget.member),
           Expanded(
             child: IndexedStack(
               index: _idx,
@@ -125,7 +137,10 @@ class _GuardHomeState extends State<GuardHome> {
                   member: widget.member,
                   allowRegister: false,
                 ),
-                const ContactsDirectoryView(isCommittee: false),
+                ContactsDirectoryView(
+                  isCommittee: false,
+                  member: widget.member,
+                ),
               ],
             ),
           ),

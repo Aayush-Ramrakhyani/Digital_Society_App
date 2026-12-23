@@ -329,6 +329,22 @@ def init_db() -> None:
                 FOREIGN KEY (staff_id) REFERENCES daily_staff(id) ON DELETE CASCADE,
                 UNIQUE(staff_id, houseno)
             );
+
+            CREATE TABLE IF NOT EXISTS sos_alerts (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id      TEXT NOT NULL DEFAULT 'DEFAULT',
+                houseno         TEXT NOT NULL,
+                familyname      TEXT NOT NULL,
+                category        TEXT NOT NULL DEFAULT 'Security',
+                note            TEXT DEFAULT '',
+                status          TEXT NOT NULL DEFAULT 'Active',
+                created_at      TEXT NOT NULL,
+                acknowledged_by TEXT,
+                acknowledged_at TEXT,
+                resolved_by     TEXT,
+                resolved_at     TEXT,
+                FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
+            );
         """)
 
         conn.execute(
@@ -2836,3 +2852,174 @@ def rate_staff(
             "SELECT * FROM daily_staff WHERE id = ?", (staff_id,)
         ).fetchone()
         return _serialize_staff_row(conn, updated, user["houseno"])
+
+
+# ── In-App Panic / Emergency SOS Alert Broadcast ─────────────────────────────
+
+
+class SosCreateRequest(BaseModel):
+    category: str = "Security"
+    note: str = ""
+
+
+def _serialize_sos_row(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "society_id": row["society_id"],
+        "houseno": row["houseno"],
+        "familyname": row["familyname"],
+        "category": row["category"],
+        "note": row["note"] or "",
+        "status": row["status"],
+        "created_at": row["created_at"],
+        "acknowledged_by": row["acknowledged_by"],
+        "acknowledged_at": row["acknowledged_at"],
+        "resolved_by": row["resolved_by"],
+        "resolved_at": row["resolved_at"],
+    }
+
+
+@app.get("/sos")
+def list_sos_alerts(
+    status: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    is_privileged = user["role"] in (COMMITTEE_ROLES | GUARD_ROLES)
+    params: list = [user["society_id"]]
+    where_clauses = ["society_id = ?"]
+
+    if not is_privileged:
+        where_clauses.append(
+            "(UPPER(houseno) = UPPER(?) OR status IN ('Active', 'Acknowledged'))"
+        )
+        params.append(user["houseno"])
+
+    if status and status.strip():
+        where_clauses.append("status = ?")
+        params.append(status.strip())
+
+    where_sql = " AND ".join(where_clauses)
+    with db_session() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT * FROM sos_alerts
+            WHERE {where_sql}
+            ORDER BY
+                CASE status
+                    WHEN 'Active' THEN 0
+                    WHEN 'Acknowledged' THEN 1
+                    ELSE 2
+                END,
+                id DESC
+            LIMIT 50
+            """,
+            params,
+        ).fetchall()
+    return [_serialize_sos_row(r) for r in rows]
+
+
+@app.post("/sos")
+def trigger_sos_alert(
+    req: SosCreateRequest,
+    user: dict = Depends(get_current_user),
+):
+    category = (req.category.strip() or "Security")[:40]
+    note = req.note.strip()[:240]
+    stamp = _now_stamp()
+
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO sos_alerts
+                (society_id, houseno, familyname, category, note, status, created_at)
+            VALUES (?, ?, ?, ?, ?, 'Active', ?)
+            """,
+            (
+                user["society_id"],
+                user["houseno"],
+                user["familyname"],
+                category,
+                note,
+                stamp,
+            ),
+        )
+        alert_id = cur.lastrowid
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM sos_alerts WHERE id = ?", (alert_id,)
+        ).fetchone()
+    return _serialize_sos_row(row)
+
+
+@app.put("/sos/{alert_id}/acknowledge")
+def acknowledge_sos_alert(
+    alert_id: int,
+    user: dict = Depends(require_guard_or_committee),
+):
+    stamp = _now_stamp()
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM sos_alerts WHERE id = ? AND society_id = ?",
+            (alert_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="SOS alert not found")
+        if row["status"] == "Resolved":
+            raise HTTPException(
+                status_code=400, detail="Alert is already resolved."
+            )
+        conn.execute(
+            """
+            UPDATE sos_alerts
+            SET status = 'Acknowledged',
+                acknowledged_by = ?,
+                acknowledged_at = ?
+            WHERE id = ?
+            """,
+            (user["familyname"], stamp, alert_id),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM sos_alerts WHERE id = ?", (alert_id,)
+        ).fetchone()
+    return _serialize_sos_row(updated)
+
+
+@app.put("/sos/{alert_id}/resolve")
+def resolve_sos_alert(
+    alert_id: int,
+    user: dict = Depends(get_current_user),
+):
+    stamp = _now_stamp()
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM sos_alerts WHERE id = ? AND society_id = ?",
+            (alert_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="SOS alert not found")
+
+        is_owner = row["houseno"].upper() == user["houseno"].upper()
+        if user["role"] not in (COMMITTEE_ROLES | GUARD_ROLES) and not is_owner:
+            raise HTTPException(
+                status_code=403,
+                detail="Only security, committee, or the raising household can resolve this alert.",
+            )
+        if row["status"] == "Resolved":
+            return _serialize_sos_row(row)
+
+        conn.execute(
+            """
+            UPDATE sos_alerts
+            SET status = 'Resolved',
+                resolved_by = ?,
+                resolved_at = ?
+            WHERE id = ?
+            """,
+            (user["familyname"], stamp, alert_id),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT * FROM sos_alerts WHERE id = ?", (alert_id,)
+        ).fetchone()
+    return _serialize_sos_row(updated)
