@@ -828,6 +828,21 @@ class ApiService {
 
   static Future<void> deleteAsset(int assetId) => _delete('/assets/$assetId');
 
+  // ── Late-Payment Penalties & Billing Rules ────────────────────────────────
+
+  static Future<Map<String, dynamic>> applyLatePenalties({
+    String? asOfDate,
+  }) =>
+      _post('/maintenance/apply-penalties', {
+        if (asOfDate != null && asOfDate.trim().isNotEmpty)
+          'as_of_date': asOfDate.trim(),
+      });
+
+  static Future<Map<String, dynamic>> waiveMaintenancePenalty(
+    int maintenanceId,
+  ) =>
+      _post('/maintenance/$maintenanceId/waive-penalty', {});
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   static Future<DashboardStats> getStats() => _get(

@@ -318,6 +318,73 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
     );
   }
 
+  Future<void> _applyLatePenalties() async {
+    final g = context.griha;
+    try {
+      final res = await ApiService.applyLatePenalties();
+      await _load();
+      if (!mounted) return;
+      final updated = (res['updated'] as num?)?.toInt() ?? 0;
+      final added = (res['total_penalty_added'] as num?)?.toDouble() ?? 0;
+      show3DSuccessDialog(
+        context,
+        title: updated > 0 ? 'Penalties Applied' : 'No Overdue Bills',
+        subtitle: updated > 0
+            ? 'Added ₹${added.toStringAsFixed(0)} in late fees across $updated bill${updated == 1 ? '' : 's'}.'
+            : 'No unpaid bills past the ${_settings.graceDays}-day grace period.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ApiService.friendlyError(e)),
+          backgroundColor: g.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _waivePenalty(Maintenance m) async {
+    if (m.id == null) return;
+    final g = context.griha;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Waive Late Fee?'),
+        content: Text(
+          'Waive ₹${m.penaltyAmount.toStringAsFixed(0)} penalty for ${m.houseno} (${m.month} ${m.year})?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Waive Fee'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    try {
+      await ApiService.waiveMaintenancePenalty(m.id!);
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Waived late fee for ${m.houseno}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ApiService.friendlyError(e)),
+          backgroundColor: g.danger,
+        ),
+      );
+    }
+  }
+
   Future<void> _deleteRecord(Maintenance m) async {
     if (m.id == null) return;
     final g = context.griha;
@@ -433,14 +500,19 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
                         setState(() => _section = s.first),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Apply Overdue Late Penalties',
+                  icon: Icon(Icons.gavel_rounded, color: g.warningFg),
+                  onPressed: _applyLatePenalties,
+                ),
                 IconButton(
                   tooltip: 'Export CSV Ledger',
                   icon: Icon(Icons.download_rounded, color: g.primary),
                   onPressed: _exportCsv,
                 ),
                 IconButton(
-                  tooltip: 'Society Payment Settings',
+                  tooltip: 'Society Payment & Penalty Settings',
                   icon: Icon(Icons.tune_rounded, color: g.primary),
                   onPressed: _openSettingsSheet,
                 ),
@@ -574,6 +646,7 @@ class _CommitteeMaintenanceTabState extends State<CommitteeMaintenanceTab> {
                                         m: m,
                                         onMarkPaid: () => _markPaid(m),
                                         onReject: () => _rejectVerifying(m),
+                                        onWaivePenalty: () => _waivePenalty(m),
                                         onDelete: () => _deleteRecord(m),
                                       ),
                                     );
@@ -828,12 +901,14 @@ class _CommitteeFeeCard extends StatelessWidget {
   final Maintenance m;
   final VoidCallback onMarkPaid;
   final VoidCallback onReject;
+  final VoidCallback onWaivePenalty;
   final VoidCallback onDelete;
 
   const _CommitteeFeeCard({
     required this.m,
     required this.onMarkPaid,
     required this.onReject,
+    required this.onWaivePenalty,
     required this.onDelete,
   });
 
@@ -894,6 +969,24 @@ class _CommitteeFeeCard extends StatelessWidget {
                       TextStyle(fontSize: 12.5, color: g.textSecondary),
                     ),
                   ),
+                  if (m.hasPenalty)
+                    Text(
+                      'Base ₹${m.baseAmount.toStringAsFixed(0)} + Penalty ₹${m.penaltyAmount.toStringAsFixed(0)}',
+                      style: AppTheme.tabular(
+                        TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: g.danger,
+                        ),
+                      ),
+                    ),
+                  if (m.dueDate != null && m.dueDate!.isNotEmpty && !isPaid)
+                    Text(
+                      'Due: ${m.dueDate}',
+                      style: AppTheme.tabular(
+                        TextStyle(fontSize: 11, color: g.textSecondary),
+                      ),
+                    ),
                   if (isVerifying && m.transactionId != null)
                     Text(
                       'UTR: ${m.transactionId}',
@@ -930,6 +1023,14 @@ class _CommitteeFeeCard extends StatelessWidget {
                 child: const Text('Verify', style: TextStyle(fontSize: 11.5)),
               ),
             ] else if (!isPaid) ...[
+              if (m.hasPenalty)
+                IconButton(
+                  tooltip: 'Waive late fee',
+                  icon: Icon(Icons.money_off_rounded,
+                      size: 19, color: g.warningFg),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onWaivePenalty,
+                ),
               IconButton(
                 tooltip: 'Delete bill',
                 icon: Icon(Icons.delete_outline_rounded,
@@ -1367,6 +1468,11 @@ class _SocietySettingsSheetState extends State<_SocietySettingsSheet> {
   late final TextEditingController _acctCtrl;
   late final TextEditingController _ifscCtrl;
   late final TextEditingController _feeCtrl;
+  late final TextEditingController _dueDayCtrl;
+  late final TextEditingController _graceDaysCtrl;
+  late final TextEditingController _lateValCtrl;
+  late String _lateFeeType;
+  late bool _autoPenalty;
   bool _saving = false;
 
   @override
@@ -1380,6 +1486,14 @@ class _SocietySettingsSheetState extends State<_SocietySettingsSheet> {
     _feeCtrl = TextEditingController(
       text: widget.initial.defaultMonthlyFee.toStringAsFixed(0),
     );
+    _dueDayCtrl = TextEditingController(text: '${widget.initial.dueDay}');
+    _graceDaysCtrl =
+        TextEditingController(text: '${widget.initial.graceDays}');
+    _lateValCtrl = TextEditingController(
+      text: widget.initial.lateFeeValue.toStringAsFixed(0),
+    );
+    _lateFeeType = widget.initial.lateFeeType;
+    _autoPenalty = widget.initial.autoPenaltyEnabled;
   }
 
   @override
@@ -1390,18 +1504,33 @@ class _SocietySettingsSheetState extends State<_SocietySettingsSheet> {
     _acctCtrl.dispose();
     _ifscCtrl.dispose();
     _feeCtrl.dispose();
+    _dueDayCtrl.dispose();
+    _graceDaysCtrl.dispose();
+    _lateValCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
     final fee = double.tryParse(_feeCtrl.text.trim());
+    final dueDay = int.tryParse(_dueDayCtrl.text.trim());
+    final graceDays = int.tryParse(_graceDaysCtrl.text.trim());
+    final lateVal = double.tryParse(_lateValCtrl.text.trim());
     if (_nameCtrl.text.trim().isEmpty ||
         _upiCtrl.text.trim().isEmpty ||
         fee == null ||
-        fee <= 0) {
+        fee <= 0 ||
+        dueDay == null ||
+        dueDay < 1 ||
+        dueDay > 28 ||
+        graceDays == null ||
+        graceDays < 0 ||
+        lateVal == null ||
+        lateVal < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Society name, UPI ID, and positive fee are required'),
+          content: Text(
+            'Check society name, UPI, fee, due day (1–28), and penalty values',
+          ),
         ),
       );
       return;
@@ -1415,6 +1544,11 @@ class _SocietySettingsSheetState extends State<_SocietySettingsSheet> {
         'account_number': _acctCtrl.text.trim(),
         'ifsc_code': _ifscCtrl.text.trim().toUpperCase(),
         'default_monthly_fee': fee,
+        'due_day': dueDay,
+        'grace_days': graceDays,
+        'late_fee_type': _lateFeeType,
+        'late_fee_value': lateVal,
+        'auto_penalty_enabled': _autoPenalty,
       });
       if (!mounted) return;
       Navigator.pop(context);
@@ -1518,6 +1652,78 @@ class _SocietySettingsSheetState extends State<_SocietySettingsSheet> {
                     controller: _ifscCtrl,
                     textCapitalization: TextCapitalization.characters,
                     decoration: const InputDecoration(labelText: 'IFSC Code'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Late-Payment Billing Rules',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
+                color: g.textPrimary,
+              ),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _autoPenalty,
+              onChanged: (v) => setState(() => _autoPenalty = v),
+              title: const Text(
+                'Auto-apply overdue late penalties',
+                style: TextStyle(fontSize: 13.5),
+              ),
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _dueDayCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Due Day (1–28)',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _graceDaysCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Grace Days',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('Flat ₹'),
+                  selected: _lateFeeType == 'flat',
+                  onSelected: (_) => setState(() => _lateFeeType = 'flat'),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('Percent %'),
+                  selected: _lateFeeType == 'percent',
+                  onSelected: (_) => setState(() => _lateFeeType = 'percent'),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _lateValCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: _lateFeeType == 'percent'
+                          ? 'Penalty (%)'
+                          : 'Penalty (₹)',
+                      isDense: true,
+                    ),
                   ),
                 ),
               ],

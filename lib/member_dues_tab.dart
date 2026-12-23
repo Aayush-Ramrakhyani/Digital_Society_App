@@ -391,6 +391,15 @@ class _MemberDuesTabState extends State<MemberDuesTab> {
                                       fontSize: 12,
                                     ),
                                   ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${_settings.penaltyRuleSummary}${_settings.autoPenaltyEnabled ? ' · Auto' : ''}',
+                                    style: TextStyle(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.72),
+                                      fontSize: 11,
+                                    ),
+                                  ),
                                   if (pendingList.isNotEmpty) ...[
                                     const SizedBox(height: 14),
                                     ElevatedButton.icon(
@@ -600,6 +609,27 @@ class _DuesCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (m.hasPenalty)
+                      Text(
+                        'Base ₹${m.baseAmount.toStringAsFixed(0)} + Late Fee ₹${m.penaltyAmount.toStringAsFixed(0)}',
+                        style: AppTheme.tabular(
+                          TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: g.danger,
+                          ),
+                        ),
+                      ),
+                    if (m.dueDate != null && m.dueDate!.isNotEmpty && !isPaid)
+                      Text(
+                        'Due on ${m.dueDate}',
+                        style: AppTheme.tabular(
+                          TextStyle(
+                            fontSize: 11,
+                            color: g.textSecondary,
+                          ),
+                        ),
+                      ),
                     if (isVerifying && m.transactionId != null)
                       Text(
                         'UTR: ${m.transactionId}',

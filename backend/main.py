@@ -1,6 +1,7 @@
+import calendar
 from contextlib import contextmanager
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta
 import io
 import json
 import os
@@ -171,28 +172,37 @@ def init_db() -> None:
             );
 
             CREATE TABLE IF NOT EXISTS maintenance (
-                id             INTEGER PRIMARY KEY AUTOINCREMENT,
-                houseno        TEXT NOT NULL,
-                month          TEXT NOT NULL,
-                month_num      INTEGER DEFAULT 0,
-                year           TEXT NOT NULL,
-                amount         REAL DEFAULT 0,
-                status         TEXT DEFAULT 'Pending',
-                paid_date      TEXT,
-                transaction_id TEXT,
-                payment_note   TEXT,
-                society_id     TEXT NOT NULL DEFAULT 'DEFAULT',
+                id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                houseno            TEXT NOT NULL,
+                month              TEXT NOT NULL,
+                month_num          INTEGER DEFAULT 0,
+                year               TEXT NOT NULL,
+                amount             REAL DEFAULT 0,
+                base_amount        REAL DEFAULT 0,
+                penalty_amount     REAL DEFAULT 0,
+                due_date           TEXT,
+                penalty_applied_at TEXT,
+                status             TEXT DEFAULT 'Pending',
+                paid_date          TEXT,
+                transaction_id     TEXT,
+                payment_note       TEXT,
+                society_id         TEXT NOT NULL DEFAULT 'DEFAULT',
                 FOREIGN KEY (houseno) REFERENCES members(houseno) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS society_settings (
-                id                  INTEGER PRIMARY KEY CHECK (id = 1),
-                society_name        TEXT NOT NULL DEFAULT 'Griha Society',
-                upi_id              TEXT NOT NULL DEFAULT 'societyupi@okaxis',
-                bank_name           TEXT DEFAULT '',
-                account_number      TEXT DEFAULT '',
-                ifsc_code           TEXT DEFAULT '',
-                default_monthly_fee REAL DEFAULT 1500
+                id                   INTEGER PRIMARY KEY CHECK (id = 1),
+                society_name         TEXT NOT NULL DEFAULT 'Griha Society',
+                upi_id               TEXT NOT NULL DEFAULT 'societyupi@okaxis',
+                bank_name            TEXT DEFAULT '',
+                account_number       TEXT DEFAULT '',
+                ifsc_code            TEXT DEFAULT '',
+                default_monthly_fee  REAL DEFAULT 1500,
+                due_day              INTEGER NOT NULL DEFAULT 10,
+                grace_days           INTEGER NOT NULL DEFAULT 5,
+                late_fee_type        TEXT NOT NULL DEFAULT 'flat',
+                late_fee_value       REAL NOT NULL DEFAULT 100,
+                auto_penalty_enabled INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS expenses (
@@ -474,6 +484,55 @@ def init_db() -> None:
             conn.execute(
                 "ALTER TABLE maintenance ADD COLUMN payment_note TEXT"
             )
+        if "base_amount" not in maint_cols:
+            conn.execute(
+                "ALTER TABLE maintenance ADD COLUMN base_amount REAL DEFAULT 0"
+            )
+        if "penalty_amount" not in maint_cols:
+            conn.execute(
+                "ALTER TABLE maintenance ADD COLUMN penalty_amount REAL DEFAULT 0"
+            )
+        if "due_date" not in maint_cols:
+            conn.execute(
+                "ALTER TABLE maintenance ADD COLUMN due_date TEXT"
+            )
+        if "penalty_applied_at" not in maint_cols:
+            conn.execute(
+                "ALTER TABLE maintenance ADD COLUMN penalty_applied_at TEXT"
+            )
+
+        conn.execute(
+            """
+            UPDATE maintenance
+            SET base_amount = amount
+            WHERE (base_amount IS NULL OR base_amount = 0) AND amount > 0
+            """
+        )
+
+        settings_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(society_settings)").fetchall()
+        }
+        if "due_day" not in settings_cols:
+            conn.execute(
+                "ALTER TABLE society_settings ADD COLUMN due_day INTEGER NOT NULL DEFAULT 10"
+            )
+        if "grace_days" not in settings_cols:
+            conn.execute(
+                "ALTER TABLE society_settings ADD COLUMN grace_days INTEGER NOT NULL DEFAULT 5"
+            )
+        if "late_fee_type" not in settings_cols:
+            conn.execute(
+                "ALTER TABLE society_settings ADD COLUMN late_fee_type TEXT NOT NULL DEFAULT 'flat'"
+            )
+        if "late_fee_value" not in settings_cols:
+            conn.execute(
+                "ALTER TABLE society_settings ADD COLUMN late_fee_value REAL NOT NULL DEFAULT 100"
+            )
+        if "auto_penalty_enabled" not in settings_cols:
+            conn.execute(
+                "ALTER TABLE society_settings ADD COLUMN auto_penalty_enabled INTEGER NOT NULL DEFAULT 0"
+            )
 
         # Backfill month_num for chronological sorting
         for m_row in conn.execute(
@@ -743,6 +802,7 @@ class MaintenanceCreate(BaseModel):
     month: str
     year: str
     amount: float = Field(gt=0)
+    due_date: Optional[str] = None
 
 
 class BulkMaintenanceCreate(BaseModel):
@@ -750,6 +810,7 @@ class BulkMaintenanceCreate(BaseModel):
     year: str
     amount: float = Field(gt=0)
     housenos: Optional[List[str]] = None
+    due_date: Optional[str] = None
 
 
 class MaintenanceUpdate(BaseModel):
@@ -770,6 +831,15 @@ class SocietySettingsUpdate(BaseModel):
     account_number: Optional[str] = None
     ifsc_code: Optional[str] = None
     default_monthly_fee: Optional[float] = Field(default=None, gt=0)
+    due_day: Optional[int] = Field(default=None, ge=1, le=28)
+    grace_days: Optional[int] = Field(default=None, ge=0, le=60)
+    late_fee_type: Optional[str] = None
+    late_fee_value: Optional[float] = Field(default=None, ge=0)
+    auto_penalty_enabled: Optional[bool] = None
+
+
+class ApplyPenaltiesRequest(BaseModel):
+    as_of_date: Optional[str] = None
 
 
 class ExpenseCreate(BaseModel):
@@ -1451,13 +1521,103 @@ def update_complaint(
 # ── Maintenance ────────────────────────────────────────────────────────────────
 
 
+def _compute_due_date(year_str: str, month_num: int, due_day: int) -> str:
+    try:
+        yr = int(year_str.strip())
+    except ValueError:
+        yr = datetime.now().year
+    last_day = calendar.monthrange(yr, month_num)[1]
+    clamped_day = min(max(int(due_day), 1), last_day)
+    return f"{yr:04d}-{month_num:02d}-{clamped_day:02d}"
+
+
+def _apply_overdue_penalties_conn(
+    conn: sqlite3.Connection,
+    society_id: str,
+    as_of_date: Optional[str] = None,
+    auto_only: bool = False,
+) -> tuple[int, float, str]:
+    settings = conn.execute(
+        """
+        SELECT due_day, grace_days, late_fee_type, late_fee_value, auto_penalty_enabled
+        FROM society_settings
+        WHERE id = 1
+        """
+    ).fetchone()
+    if settings is None:
+        return 0, 0.0, _today_iso()
+    if auto_only and not settings["auto_penalty_enabled"]:
+        return 0, 0.0, _today_iso()
+
+    eval_day = (
+        datetime.strptime(as_of_date.strip(), "%Y-%m-%d").date()
+        if as_of_date and as_of_date.strip()
+        else datetime.now().date()
+    )
+    grace = int(settings["grace_days"] or 0)
+    fee_type = (settings["late_fee_type"] or "flat").strip().lower()
+    fee_val = float(settings["late_fee_value"] or 0)
+    if fee_val <= 0:
+        return 0, 0.0, eval_day.isoformat()
+
+    candidates = conn.execute(
+        """
+        SELECT id, amount, base_amount, penalty_amount, due_date
+        FROM maintenance
+        WHERE society_id = ?
+          AND status = 'Pending'
+          AND (penalty_amount IS NULL OR penalty_amount = 0)
+          AND due_date IS NOT NULL
+          AND TRIM(due_date) != ''
+        """,
+        (society_id,),
+    ).fetchall()
+
+    updated = 0
+    total_added = 0.0
+    for row in candidates:
+        try:
+            due_dt = datetime.strptime(row["due_date"].strip(), "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if eval_day <= due_dt + timedelta(days=grace):
+            continue
+        base = float(row["base_amount"] or 0) or float(row["amount"] or 0)
+        penalty = (
+            round(base * (fee_val / 100.0), 2)
+            if fee_type == "percent"
+            else round(fee_val, 2)
+        )
+        if penalty <= 0:
+            continue
+        new_total = round(base + penalty, 2)
+        conn.execute(
+            """
+            UPDATE maintenance
+            SET base_amount = ?,
+                penalty_amount = ?,
+                amount = ?,
+                penalty_applied_at = ?
+            WHERE id = ?
+            """,
+            (base, penalty, new_total, eval_day.isoformat(), row["id"]),
+        )
+        updated += 1
+        total_added += penalty
+
+    if updated > 0:
+        conn.commit()
+    return updated, round(total_added, 2), eval_day.isoformat()
+
+
 @app.get("/maintenance")
 def get_maintenance(
     limit: Optional[int] = Query(default=None, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    _: dict = Depends(require_committee),
+    user: dict = Depends(require_committee),
 ):
     with db_session() as conn:
+        _apply_overdue_penalties_conn(conn, user["society_id"], auto_only=True)
         sql = """
             SELECT ma.*, m.familyname
             FROM maintenance ma
@@ -1476,7 +1636,8 @@ def export_maintenance_csv(_: dict = Depends(require_committee)):
     with db_session() as conn:
         rows = conn.execute("""
             SELECT ma.id, ma.houseno, m.familyname, ma.month, ma.year,
-                   ma.amount, ma.status, ma.paid_date, ma.transaction_id, ma.payment_note
+                   ma.amount, ma.base_amount, ma.penalty_amount, ma.due_date,
+                   ma.status, ma.paid_date, ma.transaction_id, ma.payment_note
             FROM maintenance ma
             JOIN members m ON UPPER(ma.houseno) = UPPER(m.houseno)
             ORDER BY CAST(ma.year AS INTEGER) DESC, ma.month_num DESC, ma.id DESC
@@ -1491,12 +1652,17 @@ def export_maintenance_csv(_: dict = Depends(require_committee)):
         "Month",
         "Year",
         "Amount",
+        "BaseAmount",
+        "PenaltyAmount",
+        "DueDate",
         "Status",
         "PaidDate",
         "TransactionID",
         "PaymentNote",
     ])
     for r in rows:
+        base = float(r["base_amount"] or 0) or float(r["amount"] or 0)
+        penalty = float(r["penalty_amount"] or 0)
         writer.writerow([
             r["id"],
             r["houseno"],
@@ -1504,6 +1670,9 @@ def export_maintenance_csv(_: dict = Depends(require_committee)):
             r["month"],
             r["year"],
             f"{r['amount']:.2f}",
+            f"{base:.2f}",
+            f"{penalty:.2f}",
+            r["due_date"] or "",
             r["status"],
             r["paid_date"] or "",
             r["transaction_id"] or "",
@@ -1522,9 +1691,10 @@ def export_maintenance_csv(_: dict = Depends(require_committee)):
 @app.get("/maintenance/{houseno}")
 def get_member_maintenance(
     houseno: str,
-    _: dict = Depends(require_self_or_committee),
+    user: dict = Depends(require_self_or_committee),
 ):
     with db_session() as conn:
+        _apply_overdue_penalties_conn(conn, user["society_id"], auto_only=True)
         rows = conn.execute(
             """
             SELECT * FROM maintenance
@@ -1539,22 +1709,34 @@ def get_member_maintenance(
 @app.post("/maintenance")
 def add_maintenance(
     m: MaintenanceCreate,
-    _: dict = Depends(require_committee),
+    user: dict = Depends(require_committee),
 ):
     month_name, month_num = _resolve_month(m.month)
     houseno = m.houseno.strip().upper()
     year = m.year.strip()
+    if m.due_date and m.due_date.strip():
+        _parse_iso_date(m.due_date)
     with db_session() as conn:
+        settings = conn.execute(
+            "SELECT due_day FROM society_settings WHERE id = 1"
+        ).fetchone()
+        due_day = int(settings["due_day"]) if settings else 10
+        due_date = (
+            m.due_date.strip()
+            if m.due_date and m.due_date.strip()
+            else _compute_due_date(year, month_num, due_day)
+        )
         try:
             conn.execute(
                 """
-                INSERT INTO maintenance (houseno, month, month_num, year, amount)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO maintenance
+                    (houseno, month, month_num, year, amount, base_amount, penalty_amount, due_date, society_id)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
                 """,
-                (houseno, month_name, month_num, year, m.amount),
+                (houseno, month_name, month_num, year, m.amount, m.amount, due_date, user["society_id"]),
             )
             conn.commit()
-            return {"response": "successfully added"}
+            return {"response": "successfully added", "due_date": due_date}
         except sqlite3.IntegrityError as exc:
             msg = str(exc).lower()
             if "unique" in msg:
@@ -1571,12 +1753,23 @@ def add_maintenance(
 @app.post("/maintenance/bulk")
 def add_maintenance_bulk(
     b: BulkMaintenanceCreate,
-    _: dict = Depends(require_committee),
+    user: dict = Depends(require_committee),
 ):
     month_name, month_num = _resolve_month(b.month)
     year = b.year.strip()
+    if b.due_date and b.due_date.strip():
+        _parse_iso_date(b.due_date)
 
     with db_session() as conn:
+        settings = conn.execute(
+            "SELECT due_day FROM society_settings WHERE id = 1"
+        ).fetchone()
+        due_day = int(settings["due_day"]) if settings else 10
+        due_date = (
+            b.due_date.strip()
+            if b.due_date and b.due_date.strip()
+            else _compute_due_date(year, month_num, due_day)
+        )
         if b.housenos:
             targets = [h.strip().upper() for h in b.housenos if h.strip()]
         else:
@@ -1604,17 +1797,83 @@ def add_maintenance_bulk(
             try:
                 conn.execute(
                     """
-                    INSERT INTO maintenance (houseno, month, month_num, year, amount)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO maintenance
+                        (houseno, month, month_num, year, amount, base_amount, penalty_amount, due_date, society_id)
+                    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
                     """,
-                    (hn, month_name, month_num, year, b.amount),
+                    (hn, month_name, month_num, year, b.amount, b.amount, due_date, user["society_id"]),
                 )
                 created += 1
             except sqlite3.IntegrityError:
                 skipped += 1
 
         conn.commit()
-    return {"created": created, "skipped": skipped, "month": month_name, "year": year}
+    return {
+        "created": created,
+        "skipped": skipped,
+        "month": month_name,
+        "year": year,
+    }
+
+
+@app.post("/maintenance/apply-penalties")
+def apply_late_penalties(
+    req: Optional[ApplyPenaltiesRequest] = None,
+    user: dict = Depends(require_committee),
+):
+    as_of = req.as_of_date if req is not None else None
+    if as_of and as_of.strip():
+        _parse_iso_date(as_of)
+    with db_session() as conn:
+        updated, total_added, eval_iso = _apply_overdue_penalties_conn(
+            conn,
+            user["society_id"],
+            as_of_date=as_of,
+            auto_only=False,
+        )
+    return {
+        "updated": updated,
+        "total_penalty_added": total_added,
+        "as_of_date": eval_iso,
+    }
+
+
+@app.post("/maintenance/{maintenance_id}/waive-penalty")
+def waive_maintenance_penalty(
+    maintenance_id: int,
+    user: dict = Depends(require_committee),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT id, status, amount, base_amount, penalty_amount
+            FROM maintenance
+            WHERE id = ? AND society_id = ?
+            """,
+            (maintenance_id, user["society_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Maintenance record not found")
+        if row["status"] == "Paid":
+            raise HTTPException(
+                status_code=400, detail="Cannot waive penalty on an already paid bill."
+            )
+        base = float(row["base_amount"] or 0) or max(
+            0.0, float(row["amount"] or 0) - float(row["penalty_amount"] or 0)
+        )
+        conn.execute(
+            """
+            UPDATE maintenance
+            SET amount = ?,
+                base_amount = ?,
+                penalty_amount = 0,
+                penalty_applied_at = NULL
+            WHERE id = ?
+            """,
+            (base, base, maintenance_id),
+        )
+        conn.commit()
+    return {"response": "penalty waived", "amount": base}
 
 
 @app.post("/maintenance/{maintenance_id}/submit-payment")
@@ -1709,12 +1968,16 @@ def get_settings(_: dict = Depends(get_current_user)):
     with db_session() as conn:
         row = conn.execute(
             """
-            SELECT society_name, upi_id, bank_name, account_number, ifsc_code, default_monthly_fee
+            SELECT society_name, upi_id, bank_name, account_number, ifsc_code,
+                   default_monthly_fee, due_day, grace_days, late_fee_type,
+                   late_fee_value, auto_penalty_enabled
             FROM society_settings
             WHERE id = 1
             """
         ).fetchone()
-    return dict(row)
+    d = dict(row)
+    d["auto_penalty_enabled"] = bool(d.get("auto_penalty_enabled"))
+    return d
 
 
 @app.put("/settings")
@@ -1737,6 +2000,27 @@ def update_settings(
     if u.default_monthly_fee is not None:
         updates.append("default_monthly_fee = ?")
         params.append(u.default_monthly_fee)
+    if u.due_day is not None:
+        updates.append("due_day = ?")
+        params.append(u.due_day)
+    if u.grace_days is not None:
+        updates.append("grace_days = ?")
+        params.append(u.grace_days)
+    if u.late_fee_type is not None:
+        lt = u.late_fee_type.strip().lower()
+        if lt not in ("flat", "percent"):
+            raise HTTPException(
+                status_code=400,
+                detail="late_fee_type must be 'flat' or 'percent'.",
+            )
+        updates.append("late_fee_type = ?")
+        params.append(lt)
+    if u.late_fee_value is not None:
+        updates.append("late_fee_value = ?")
+        params.append(u.late_fee_value)
+    if u.auto_penalty_enabled is not None:
+        updates.append("auto_penalty_enabled = ?")
+        params.append(1 if u.auto_penalty_enabled else 0)
 
     if not updates:
         raise HTTPException(status_code=400, detail="No settings fields provided")
@@ -1749,12 +2033,16 @@ def update_settings(
         conn.commit()
         row = conn.execute(
             """
-            SELECT society_name, upi_id, bank_name, account_number, ifsc_code, default_monthly_fee
+            SELECT society_name, upi_id, bank_name, account_number, ifsc_code,
+                   default_monthly_fee, due_day, grace_days, late_fee_type,
+                   late_fee_value, auto_penalty_enabled
             FROM society_settings
             WHERE id = 1
             """
         ).fetchone()
-    return dict(row)
+    d = dict(row)
+    d["auto_penalty_enabled"] = bool(d.get("auto_penalty_enabled"))
+    return d
 
 
 # ── Expenses & Financial Summary ───────────────────────────────────────────────

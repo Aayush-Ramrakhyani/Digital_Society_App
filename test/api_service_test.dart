@@ -728,4 +728,58 @@ void main() {
 
     await ApiService.deleteAsset(7);
   });
+
+  test('late-payment billing rules, penalty batch and waive work', () async {
+    ApiService.setClientForTesting(
+      MockClient((req) async {
+        if (req.url.path == '/maintenance/apply-penalties' &&
+            req.method == 'POST') {
+          return http.Response(
+            jsonEncode({
+              'updated': 3,
+              'total_penalty_added': 450,
+              'as_of_date': '2026-12-23',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/maintenance/9/waive-penalty' &&
+            req.method == 'POST') {
+          return http.Response(
+            jsonEncode({'response': 'penalty waived', 'amount': 1500}),
+            200,
+          );
+        }
+        if (req.url.path == '/settings' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'society_name': 'Griha',
+              'upi_id': 'griha@okaxis',
+              'default_monthly_fee': 1500,
+              'due_day': 10,
+              'grace_days': 5,
+              'late_fee_type': 'percent',
+              'late_fee_value': 10,
+              'auto_penalty_enabled': true,
+            }),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      }),
+    );
+
+    final settings = await ApiService.getSettings();
+    expect(settings.dueDay, 10);
+    expect(settings.graceDays, 5);
+    expect(settings.autoPenaltyEnabled, isTrue);
+    expect(settings.penaltyRuleSummary, contains('10% late fee'));
+
+    final res = await ApiService.applyLatePenalties(asOfDate: '2026-12-23');
+    expect(res['updated'], 3);
+    expect(res['total_penalty_added'], 450);
+
+    final waived = await ApiService.waiveMaintenancePenalty(9);
+    expect(waived['amount'], 1500);
+  });
 }

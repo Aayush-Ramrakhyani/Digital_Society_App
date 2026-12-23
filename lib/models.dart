@@ -158,6 +158,10 @@ class Maintenance {
   final String month;
   final String year;
   final double amount;
+  final double baseAmount;
+  final double penaltyAmount;
+  final String? dueDate;
+  final String? penaltyAppliedAt;
   String status;
   String? paidDate;
   String? transactionId;
@@ -170,12 +174,18 @@ class Maintenance {
     required this.month,
     required this.year,
     required this.amount,
+    double? baseAmount,
+    this.penaltyAmount = 0,
+    this.dueDate,
+    this.penaltyAppliedAt,
     required this.status,
     this.paidDate,
     this.transactionId,
     this.paymentNote,
     this.familyname,
-  });
+  }) : baseAmount = (baseAmount == null || baseAmount == 0) ? amount : baseAmount;
+
+  bool get hasPenalty => penaltyAmount > 0;
 
   factory Maintenance.fromJson(Map<String, dynamic> j) => Maintenance(
         id: j['id'] as int?,
@@ -183,6 +193,10 @@ class Maintenance {
         month: j['month'] ?? '',
         year: j['year'] ?? '',
         amount: (j['amount'] ?? 0).toDouble(),
+        baseAmount: (j['base_amount'] as num?)?.toDouble(),
+        penaltyAmount: (j['penalty_amount'] as num?)?.toDouble() ?? 0,
+        dueDate: j['due_date'] as String?,
+        penaltyAppliedAt: j['penalty_applied_at'] as String?,
         status: j['status'] ?? 'Pending',
         paidDate: j['paid_date'] as String?,
         transactionId: j['transaction_id'] as String?,
@@ -222,6 +236,11 @@ class SocietySettings {
   final String accountNumber;
   final String ifscCode;
   final double defaultMonthlyFee;
+  final int dueDay;
+  final int graceDays;
+  final String lateFeeType;
+  final double lateFeeValue;
+  final bool autoPenaltyEnabled;
 
   const SocietySettings({
     this.societyName = 'Griha Society',
@@ -230,7 +249,19 @@ class SocietySettings {
     this.accountNumber = '',
     this.ifscCode = '',
     this.defaultMonthlyFee = 1500,
+    this.dueDay = 10,
+    this.graceDays = 5,
+    this.lateFeeType = 'flat',
+    this.lateFeeValue = 100,
+    this.autoPenaltyEnabled = false,
   });
+
+  String get penaltyRuleSummary {
+    final feeText = lateFeeType == 'percent'
+        ? '${lateFeeValue.toStringAsFixed(lateFeeValue % 1 == 0 ? 0 : 1)}% late fee'
+        : '₹${lateFeeValue.toStringAsFixed(0)} flat late fee';
+    return 'Due ${dueDay}th · ${graceDays}d grace · $feeText';
+  }
 
   factory SocietySettings.fromJson(Map<String, dynamic> j) => SocietySettings(
         societyName: j['society_name'] ?? 'Griha Society',
@@ -239,6 +270,11 @@ class SocietySettings {
         accountNumber: j['account_number'] ?? '',
         ifscCode: j['ifsc_code'] ?? '',
         defaultMonthlyFee: (j['default_monthly_fee'] ?? 1500).toDouble(),
+        dueDay: (j['due_day'] as num?)?.toInt() ?? 10,
+        graceDays: (j['grace_days'] as num?)?.toInt() ?? 5,
+        lateFeeType: (j['late_fee_type'] ?? 'flat').toString(),
+        lateFeeValue: (j['late_fee_value'] as num?)?.toDouble() ?? 100,
+        autoPenaltyEnabled: j['auto_penalty_enabled'] == true,
       );
 }
 
